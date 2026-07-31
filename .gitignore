@@ -1,0 +1,44 @@
+# --- Data (~58 GB) — never committed. Fetch via scripts instead. ---
+data/
+results/
+
+# --- Credentials — CRCNS and any other source read from env vars only ---
+.env
+.env.*
+.netrc
+_netrc
+*.pem
+*.key
+credentials.json
+secrets.*
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Notebook / analysis noise ---
+*.log
+.cache/
+
+# --- OS / editor ---
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+.idea/
+.vscode/
+*.swp
