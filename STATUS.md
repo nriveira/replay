@@ -16,7 +16,16 @@ reviewed ripples): the plugin as it ran (its TTLs) recall 0.67, precision on rev
 labelled start median 10.5 ms; the simulation of it recall 0.48, precision 0.13, 12.9 ms. The simulation is not
 yet faithful to that old build: 904 of 1 502 plugin TTLs fall within 2 ms of a simulated onset. On the
 2026-12-15 sessions (current build, decision log) it matches onset for onset once the plugin's pre-recording
-baseline is forced. 36 tests pass on synthetic data.
+baseline is forced.
+
+`replay-designs` scores detectors the plugin does not have, with a cost model that tags each `pc`, `fpga` or
+`offline`. On raw 1210 A_CH6 (324 designs: IIR Butterworth/elliptic vs FIR linear/minimum phase; RMS,
+envelope, TKEO, FIR-Hilbert, Morlet wavelet, band ratio; decision hop 1 / 20 / 1024 samples; 3-5 SD), the
+best F1 is 0.19 (IIR Butterworth order 2 + envelope or Hilbert; recall 0.40-0.43): none beats the plugin
+as it ran (F1 0.23), which the candidate review favours because its own triggers were the candidates. Hop 1
+(FPGA) and hop 20 (the GUI's block) score alike; hop 1024 costs 15 ms and most of the useful recall; the
+5-cycle wavelet arrives too late (16 ms kernel delay). Every best design sits at the grid's lowest
+threshold, so the grid should extend below 3 SD. 84 tests pass on synthetic data.
 
 ## Blockers
 
@@ -25,6 +34,7 @@ None.
 ## Next
 
 - First rerun through Open Ephys: `replay-export` the 2026-12-10 session, play it with File Reader -> Ripple Detector -> Record Node, then `replay-versus` plugin vs rerun vs simulation — due 2026-12-22
+- Extend the design grid below 3 SD and add shorter wavelets (2-3 cycles) and adaptive baselines; rank on precision at a recall floor with a latency ceiling — due 2026-12-29
 - Label the 2026-12-15 review pages so the current plugin build is scored on hand labels, not offline proxies — due 2027-01-08
 - Looped-back stimulus rerun for measured trigger latency beside the simulated one — due 2027-01-15
 

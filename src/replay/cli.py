@@ -301,3 +301,50 @@ def versus_main(argv: list[str] | None = None) -> None:
               f"median shift {v['shift_ms_median']:.2f} ms")
     if a.out:
         Path(a.out).write_text(json.dumps(res, indent=1, default=str))
+
+
+def designs_main(argv: list[str] | None = None) -> None:
+    """Score a grid of detector designs (filter family, feature, window, decision hop) on the config's
+    recording and labels, with each design's cost and where it can run (pc / fpga / offline). The grid
+    is the config's [designs] table: base values, [designs.grid] axes, [designs.budget]."""
+    import datetime as dt
+
+    from .backtest import run_sim
+    from .designs import Budget, Design, grid, run_designs
+    from .sweep import Sweep
+
+    ap = argparse.ArgumentParser(description=designs_main.__doc__)
+    ap.add_argument("config")
+    ap.add_argument("--out", default="results")
+    ap.add_argument("--no-plugin", action="store_true", help="leave out the plugin simulation's reference row")
+    a = ap.parse_args(argv)
+    sw = Sweep.load(a.config)
+    import tomllib
+    cfg = tomllib.loads(Path(a.config).read_text()).get("designs", {})
+    base_kw = {k: v for k, v in cfg.items() if k not in ("grid", "budget")}
+    base = Design().with_(**base_kw)
+    designs = grid(base, cfg.get("grid", {}))
+    budget = Budget(**cfg.get("budget", {}))
+    p = sw.base_params()
+    inputs, labels = sw.inputs(p), sw.label_set()
+    ref = []
+    if not a.no_plugin:
+        sim = run_sim(inputs, p)
+        ref.append({"label": f"plugin as configured ({p.detect_method}, block {p.block_size})", "decisions": sim.decisions,
+                    "calib_end_s": sim.scored_span_s[0], "platform": "pc"})
+    rows = run_designs(inputs, designs, labels, budget, sw.scoring.get("pre_ms", 20.0), sw.scoring.get("post_ms", 0.0), ref)
+    out = Path(a.out) / sw.name / "designs" / dt.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    out.mkdir(parents=True, exist_ok=True)
+    _write_rows(rows, out / "runs.csv")
+    with open(out / "metrics.csv", "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["run", "metric", "value"])
+        for r in rows:
+            for k, v in r.items():
+                if k != "run" and not k.startswith("d."):
+                    w.writerow([r["run"], k, "" if isinstance(v, float) and math.isnan(v) else v])
+    for r in sorted(rows, key=lambda r: -(r.get("f1_reviewed") if r.get("f1_reviewed") == r.get("f1_reviewed") else -1)):
+        lat = r.get("latency_start_ms_median", math.nan)
+        print(f"  {r.get('platform', ''):8s} F1 {r.get('f1_reviewed', math.nan):.3f} recall {r['recall']:.2f} "
+              f"prec {r['precision_reviewed']:.2f} unrev {r['fp_unreviewed']:5d} lat {lat:6.1f} ms  {r['d.label']}")
+    print(f"written to {out}")

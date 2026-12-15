@@ -56,6 +56,13 @@ argument — and so that the backtest itself says which plugin feature to build 
    what a veto on an existing column would remove; `gaps.rank` re-simulates one change at a time and ranks
    them. Each change is a `parameter` (the plugin has it: tune it), a `feature` (a Python prototype in
    `replay.prototypes` the plugin does not have: build it) or `system` (block size, i.e. the GUI's buffer).
+4b. **Design space** (added 2026-12-15, within the "other algorithms enter as prototypes" decision, not a
+   change of it). `replay.designs` scores causal detectors the plugin does not have: IIR vs FIR (linear or
+   minimum phase) filters, RMS / envelope / TKEO / FIR-Hilbert / causal Morlet wavelet / band-ratio features,
+   and the decision hop (1 sample = sliding window, as an FPGA would run it; a GUI block = the PC). Each gets
+   a cost model (MACs per sample, latency parts) and a platform: `pc`, `fpga` or `offline`, from budgets set
+   in the config. Real time stays the priority: a design is only interesting offline if it says what an
+   FPGA would buy. Scored exactly like the plugin, on the same span.
 5. **Review.** Triggers that fall on no reviewed candidate are *unreviewed*; `queue.csv` lists them across a
    sweep, most-disputed first, for an ephys-core review page. The exported labels join the label set.
 6. **Rerun.** `replay-export` writes the session as one stream the File Reader can play (the plugin's channels

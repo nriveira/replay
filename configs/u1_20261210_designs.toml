@@ -1,0 +1,45 @@
+# The detector design space on the 2026-12-10 hand labels: filter family, feature, decision hop, threshold,
+# each with its cost and where it can run (replay-designs). Raw A_CH6 from Record Node 110, before the Open
+# Ephys Bandpass Filter the plugin sat behind, so every design brings its own filter ("none" sees wideband).
+# Grid axes are expanded in the order written: keep filter / feature / smoothing first (they set the
+# feature trace, computed once) and thresholds / hop last.
+
+name = "u1_20261210_designs"
+
+[recording]
+path = "U1/20261210RecordWVideo/2026-12-10_17-27-41/Record Node 110"
+stream = "BroadbandStream-A"
+
+[labels]
+files = ["../labels/20261210_swr_v1_labels.csv"]
+extent_file = "../labels/20261210_swr_v1_extents.csv"
+exhaustive = false
+combine = "majority"
+
+[base]
+ripple_input = "A_CH6"          # only selects the channel; the plugin row needs --no-plugin here (raw input)
+block_size = 20
+
+[designs]
+band = [150, 250]
+smooth_ms = 4
+offset_sd = 2
+min_ms = 1
+refr_ms = 140
+calib_s = 20
+
+[designs.grid]
+filter = ["iir:butter:2", "iir:butter:4", "iir:ellip:4", "fir:151", "fir:301", "fir:301:min"]
+feature = ["rms:2", "envelope", "tkeo", "hilbert:31", "wavelet:5", "bandratio:10"]
+onset_sd = [3, 4, 5]
+hop = [1, 20, 1024]
+
+[designs.budget]
+pc_macs_per_s = 2e8      # per channel on the acquisition PC (an assumption: measure it)
+pc_min_hop = 20          # the GUI's smallest block at 30 kHz
+fpga_clock_hz = 100e6
+fpga_dsp = 80
+
+[scoring]
+pre_ms = 20
+post_ms = 0
