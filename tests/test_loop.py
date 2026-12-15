@@ -143,3 +143,22 @@ def test_decision_log_roundtrip_and_compare(synth, tmp_path):
 def test_stim_latency_pairs_next_edge():
     lat = stim_latency(np.array([1.0, 2.0, 3.0]), np.array([1.004, 2.7, 3.001]), window_s=0.5)
     assert lat[0] == pytest.approx(0.004) and np.isnan(lat[1]) and lat[2] == pytest.approx(0.001)
+
+
+def test_settings_channel_indices():
+    # settings.xml: ripple_input="8" (1-based index), noise_channel="0" (none)
+    p = PluginParams.from_plugin({"ripple_input": "8", "noise_channel": "0"})
+    assert (p.ripple_input, p.noise_channel) == ("8", None)
+
+
+def test_f1_is_zero_when_nothing_is_caught():
+    from replay.scoring import score
+    labels = LabelSet.from_intervals([1.0, 2.0], [1.05, 2.05], span=(0.0, 3.0))
+    m = score([], labels, scored_from=0.0).metrics
+    assert m["recall"] == 0.0 and m["f1_reviewed"] == 0.0
+
+
+def test_write_rows_takes_every_column(tmp_path):
+    from replay.cli import _write_rows
+    _write_rows([{"change": "(baseline)", "objective": 0.1}, {"change": "x", "objective": 0.2, "d_tp": 1}], tmp_path / "r.csv")
+    assert (tmp_path / "r.csv").read_text().splitlines()[0] == "change,objective,d_tp"

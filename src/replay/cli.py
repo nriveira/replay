@@ -23,7 +23,8 @@ def _write_rows(rows: list[dict], path: Path) -> None:
     if not rows:
         return
     with open(path, "w", newline="") as fh:
-        w = csv.DictWriter(fh, list(rows[0]))
+        cols = list(dict.fromkeys(k for r in rows for k in r))   # rows may differ (gaps: the base row has no d_* deltas)
+        w = csv.DictWriter(fh, cols)
         w.writeheader()
         w.writerows({k: ("" if isinstance(v, float) and math.isnan(v) else v) for k, v in r.items()} for r in rows)
 

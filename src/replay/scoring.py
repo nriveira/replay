@@ -124,7 +124,8 @@ def score(decisions: Iterable[dict[str, Any]], labels: LabelSet, scored_from: fl
         "useful_recall": (float(np.sum(frac > 0.5)) / n_pos) if n_pos else math.nan,   # caught with over half the ripple left
     }
     p, r = metrics["precision_reviewed"], metrics["recall"]
-    metrics["f1_reviewed"] = 2 * p * r / (p + r) if p == p and r == r and p + r > 0 else math.nan
+    # no true positive means F1 = 0 (also when nothing fired and precision is undefined); NaN only without positives
+    metrics["f1_reviewed"] = (2 * p * r / (p + r) if tp > 0 else 0.0) if n_pos else math.nan
 
     events = []
     for i in range(len(lab)):

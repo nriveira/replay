@@ -169,7 +169,11 @@ def coerce(kw: dict[str, Any]) -> dict[str, Any]:
         elif k == "mov_channels":
             out[k] = tuple(t.strip() for t in v.split(",") if t.strip()) if isinstance(v, str) else tuple(v)
         elif k in ("ripple_input", "noise_channel"):
-            out[k] = None if v is None or str(v).strip().lower() in ("", "none") else str(v)
+            # settings.xml stores these as 1-based channel indices, "0" meaning none (the decision log
+            # header says "noise channel none" for noise_channel="0"); names pass through unchanged and
+            # replay.data resolves a remaining index against the stream's channels
+            s_ = "" if v is None else str(v).strip()
+            out[k] = None if s_.lower() in ("", "none", "0", "-1") else s_
         elif types[k] in ("int", int):
             out[k] = int(round(float(v)))
         elif types[k] in ("float", float):

@@ -66,6 +66,15 @@ class Inputs:
         if t_range is not None:
             lo, hi = (int(v) for v in np.searchsorted(ts.t, t_range))
 
+        def resolve(name: str) -> str:
+            # a 1-based index as settings.xml stores it -> that channel of the stream the plugin read
+            if name not in ts.names and name.isdigit() and 1 <= int(name) <= len(ts.names):
+                return ts.names[int(name) - 1]
+            return name
+
+        params = params.with_(ripple_input=resolve(params.ripple_input),
+                              noise_channel=resolve(params.noise_channel) if params.noise_channel else None)
+
         def chan(name: str) -> np.ndarray:
             if name not in ts.names:
                 raise KeyError(f"{name!r} is not a channel of {path} ({stream or 'first stream'}); it has {ts.names[:8]}...")
