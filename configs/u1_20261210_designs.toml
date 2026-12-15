@@ -43,3 +43,32 @@ fpga_dsp = 80
 [scoring]
 pre_ms = 20
 post_ms = 0
+
+# replay-filters: one filter change at a time from the filter the plugin sat behind on 2026-12-10 (the Open
+# Ephys Bandpass Filter, 2nd-order Butterworth 150-250 Hz) with the plugin's feature (RMS over 64 samples,
+# 2.13 ms) and the GUI block; every setting is scored across the thresholds, compared at its best F1 and at
+# the reference's false-trigger rate, with block-bootstrap intervals.
+[filters]
+thresholds = [1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0]
+# the comparison point: false-or-unreviewed triggers per minute, as the plugin ran on 2026-12-10 (its TTLs
+# scored on these labels: 51.8 / min); every filter is read at this rate
+rate_per_min = 51.8
+block_s = 60
+interactions = []          # e.g. [["filter", "lo"]] for a full order x band grid (slow: every pair)
+
+[filters.reference]
+filter = "iir:butter:2"
+band = [150, 250]
+feature = "rms:2.133"
+smooth_ms = 0
+offset_sd = 2
+min_ms = 1
+refr_ms = 140
+hop = 20
+calib_s = 20
+
+[filters.oat]
+filter = ["iir:butter:1", "iir:butter:3", "iir:butter:4", "iir:butter:6", "iir:cheby2:2", "iir:cheby2:4",
+          "iir:ellip:2", "iir:ellip:4", "fir:51", "fir:101", "fir:151", "fir:301", "fir:151:min", "fir:301:min"]
+lo = [100, 120, 130, 140, 160, 180]
+hi = [200, 225, 275, 300, 350]

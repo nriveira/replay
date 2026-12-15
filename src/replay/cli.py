@@ -348,3 +348,37 @@ def designs_main(argv: list[str] | None = None) -> None:
         print(f"  {r.get('platform', ''):8s} F1 {r.get('f1_reviewed', math.nan):.3f} recall {r['recall']:.2f} "
               f"prec {r['precision_reviewed']:.2f} unrev {r['fp_unreviewed']:5d} lat {lat:6.1f} ms  {r['d.label']}")
     print(f"written to {out}")
+
+
+def filters_main(argv: list[str] | None = None) -> None:
+    """Quantify filter parameters: one change at a time from the [filters] reference design (family and
+    order, band edges), each across thresholds, against the reference with block-bootstrap intervals."""
+    import datetime as dt
+    import tomllib
+
+    from .designs import Design
+    from .filterstudy import study
+    from .sweep import Sweep
+
+    ap = argparse.ArgumentParser(description=filters_main.__doc__)
+    ap.add_argument("config")
+    ap.add_argument("--out", default="results")
+    ap.add_argument("--n-boot", type=int, default=1000)
+    a = ap.parse_args(argv)
+    sw = Sweep.load(a.config)
+    cfg = tomllib.loads(Path(a.config).read_text())["filters"]
+    base = Design().with_(**cfg.get("reference", {}))
+    inputs, labels = sw.inputs(sw.base_params()), sw.label_set()
+    summary, curves = study(inputs, labels, base, cfg["oat"], cfg["thresholds"], cfg.get("interactions", []),
+                            sw.scoring.get("pre_ms", 20.0), sw.scoring.get("post_ms", 0.0), cfg.get("block_s", 60.0),
+                            a.n_boot, progress=lambda m: print("  ", m, flush=True), rate_per_min=cfg.get("rate_per_min"))
+    out = Path(a.out) / sw.name / "filters" / dt.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    out.mkdir(parents=True, exist_ok=True)
+    _write_rows(summary, out / "summary.csv")
+    _write_rows(curves, out / "curves.csv")
+    for r in summary:
+        print(f"  {r['change']:28s} recall@rate {r['at_ref_rate_recall']:.2f} ({r['d_recall_at_ref_rate']:+.3f} "
+              f"[{r['d_recall_ci_lo']:+.3f}, {r['d_recall_ci_hi']:+.3f}]) prec {r['at_ref_rate_precision']:.2f} "
+              f"latency {r['at_ref_rate_latency_ms']:.1f} ms @{r['at_ref_rate_onset_sd']:.2f} SD | best F1 {r['f1']:.3f} "
+              f"({r['d_f1']:+.3f}) | filter delay {r['delay_filter_ms']:.1f} ms")
+    print(f"written to {out}")

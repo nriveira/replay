@@ -36,7 +36,9 @@ src/replay/
   versus.py        plugin as run vs rerun vs simulation, scored side by side, onset agreement
   designs.py       detector design space (IIR/FIR, RMS/Hilbert/wavelet/TKEO/band ratio, decision hop) + cost
                    model: MACs, latency parts, and whether it runs on the PC, needs an FPGA, or is offline only
-  cli.py           replay-init / -backtest / -sweep / -gaps / -export / -rerun / -compare / -versus / -designs
+  filterstudy.py   one-at-a-time filter changes, each across thresholds, read at a fixed false-trigger rate,
+                   with paired block-bootstrap intervals
+  cli.py           replay-init / -backtest / -sweep / -gaps / -export / -rerun / -compare / -versus / -designs / -filters
 tools/plugin_harness.cpp   drives the plugin's own C++ detection code for the parity test
 configs/           sweep files (one per session / question)
 labels/            hand-verified label exports (committed: they are the ground truth)
@@ -60,6 +62,7 @@ uv run replay-compare configs/u1_20261210_as_run.toml --ttl          # older plu
 uv run replay-export configs/u1_20261210_as_run.toml /path/to/export   # one stream for the File Reader
 uv run replay-versus /path/to/export/<name>_export.toml --plugin <session folder> --rerun <rerun folder>
 uv run replay-designs configs/u1_20261210_designs.toml --no-plugin     # design grid with cost and platform
+uv run replay-filters configs/u1_20261210_designs.toml                 # what each filter parameter is worth
 ```
 
 ## Keeping the simulation faithful
@@ -123,6 +126,8 @@ detector that quietly sees the future.
 - Compare configurations on the same scored span (`backtest.score_sim(..., scored_from=...)`; `rank` and
   `run_sweep` do this) — calibration length differs between configurations.
 - Report `fp_unreviewed` beside every precision: with candidate-review labels it is what is unmeasured.
+- Do not rank by `f1_reviewed` alone across thresholds: unreviewed triggers cost it nothing, so it always
+  prefers firing more. Compare at a fixed false-or-unreviewed trigger rate (`replay-filters`, `rate_per_min`).
 
 ## Status reporting (required — keep this section)
 

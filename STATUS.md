@@ -25,7 +25,17 @@ best F1 is 0.19 (IIR Butterworth order 2 + envelope or Hilbert; recall 0.40-0.43
 as it ran (F1 0.23), which the candidate review favours because its own triggers were the candidates. Hop 1
 (FPGA) and hop 20 (the GUI's block) score alike; hop 1024 costs 15 ms and most of the useful recall; the
 5-cycle wavelet arrives too late (16 ms kernel delay). Every best design sits at the grid's lowest
-threshold, so the grid should extend below 3 SD. 84 tests pass on synthetic data.
+threshold, so the grid should extend below 3 SD.
+
+`replay-filters` quantifies each filter parameter one at a time from the filter the plugin sat behind
+(2nd-order Butterworth 150-250 Hz, with the plugin's 64-sample RMS), each across 1.5-8 SD, read at the
+plugin's own false-or-unreviewed trigger rate (51.8 / min) with block-bootstrap 95 % intervals. On 1210
+nothing beats that reference: recall 0.35 there; the best changes (low edge 140 Hz +0.012, high edge
+225 Hz -0.009) are inside their intervals; higher IIR orders cost recall and 2-11 ms (order 4: -0.07, +5 ms;
+order 6: -0.17, +11 ms); FIR filters of 51-301 taps lose 0.10-0.27 of recall, because at 30 kHz a 100-tap FIR
+cannot make a 150-250 Hz band (a usable one needs ~1 000+ taps, ~17 ms of delay, or decimation first).
+Also, F1 on reviewed events alone is not a usable objective with candidate-review labels: unreviewed
+triggers cost it nothing, so it always prefers the lowest threshold. 86 tests pass on synthetic data.
 
 ## Blockers
 

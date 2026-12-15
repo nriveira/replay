@@ -21,6 +21,7 @@ replay-init = "replay.cli:init_main"
 replay-export = "replay.cli:export_main"
 replay-versus = "replay.cli:versus_main"
 replay-designs = "replay.cli:designs_main"
+replay-filters = "replay.cli:filters_main"
 
 [tool.uv.sources]
 ephys-core = { git = "https://github.com/nriveira/ephys-core" }
