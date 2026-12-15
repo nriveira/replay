@@ -1,0 +1,48 @@
+# Backtest of the Ripple Detector on the hand-labelled 2026-12-10 session.
+# Paths under [recording] are relative to the ephys-core data root (ephys-paths); label files are
+# relative to this file. Replace the placeholders marked TODO with the session's real names.
+
+name = "u1_20261210_hilbert"
+
+[recording]
+path = "U1/2026-12-10_TODO/Record Node 110"     # TODO: the session folder under the data root
+stream = "BroadbandStream-A"                     # the stream the plugin detected on (or the LFP stream)
+acc_stream = "IMUStream-A"                       # where mov_channels live; omit for an aux-channel accelerometer
+extra_channels = ["A_CH12"]                       # TODO: channels for prototypes (e.g. a radiatum contact)
+# t_range = [0, 1800]                            # seconds of the recording to replay; acquisition starts at t_range[0]
+
+[labels]
+files = ["../labels/20261210_swr_labels.csv"]   # exported from the ephys-core review page (one file per rater)
+exhaustive = false                               # candidates of causal_swr were reviewed, not every ripple
+combine = "majority"
+
+[base]
+# The ripple-detector README's suggested GLANCE set-up. Set from_settings = true to start from what
+# the plugin actually ran with in this recording's settings.xml, then override below.
+from_settings = false
+detect_method = "Hilbert"
+ripple_std = 4.5
+smooth_ms = 4
+filter = "Band+Notch"
+filt_lo = 150
+filt_hi = 250
+filt_order = 2
+notch_hz = "180, 240"
+ripple_input = "A_CH8"
+noise_channel = "A_CH28"
+noise_mode = "Veto"
+noise_std = 2
+mov_detect = "ACC m/s2"
+mov_channels = "ACC_X, ACC_Y, ACC_Z"              # TODO: the IMU stream's channel names
+acc_thresh = 1.2
+acc_window = 500
+block_size = 1024                                 # the GUI's audio buffer, in samples of the detection stream
+
+[sweep]
+ripple_std = [3.5, 4.0, 4.5, 5.0, 6.0]
+smooth_ms = [2, 4, 8]
+noise_std = [2, 3]
+
+[scoring]
+pre_ms = 20     # a trigger up to 20 ms before the labelled start still counts
+post_ms = 0     # a trigger after the ripple's end does not

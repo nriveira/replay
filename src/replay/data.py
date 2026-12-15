@@ -1,0 +1,86 @@
+"""What the plugin would have seen: channels of a recording on the detection stream's clock.
+
+``Inputs`` is plain arrays, so tests and synthetic studies build it directly. ``Inputs.from_recording``
+reads an Open Ephys recording through ephys-core (memory-mapped, the drive found through
+``ephys_core.paths``), picks the plugin's channels by name, and puts an accelerometer stream from
+another stream (the GLANCE IMU) on the same clock.
+
+Recordings are named relative to the data root (``ephys_core.paths.data("U1/...")``); no absolute data
+paths appear in code or configs.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from .params import PluginParams
+
+
+@dataclass
+class Inputs:
+    signal: np.ndarray                       # Ripple Input, µV, at fs
+    fs: float
+    t0: float = 0.0                          # recording time of sample 0, s
+    noise: np.ndarray | None = None          # Noise Input, same samples
+    acc: np.ndarray | None = None            # (m, k) accelerometer axes, the plugin's input units
+    acc_fs: float | None = None
+    acc_t: np.ndarray | None = None          # s, same clock as t0
+    extra: dict[str, np.ndarray] = field(default_factory=dict)   # more channels at fs, for prototype features
+    source: str = ""
+
+    @property
+    def duration_s(self) -> float:
+        return self.signal.size / self.fs
+
+    def window(self, t0: float, t1: float) -> "Inputs":
+        """The inputs between two recording times; acquisition (and calibration) restarts at t0."""
+        i0 = max(0, int(round((t0 - self.t0) * self.fs)))
+        i1 = min(self.signal.size, int(round((t1 - self.t0) * self.fs)))
+        cut = lambda a: None if a is None else a[i0:i1]
+        acc, acc_t = self.acc, self.acc_t
+        if acc is not None and acc_t is not None:
+            m = (acc_t >= t0) & (acc_t < t1)
+            acc, acc_t = acc[m], acc_t[m]
+        return Inputs(self.signal[i0:i1], self.fs, self.t0 + i0 / self.fs, cut(self.noise), acc, self.acc_fs, acc_t,
+                      {k: v[i0:i1] for k, v in self.extra.items()}, self.source)
+
+    @classmethod
+    def from_recording(cls, rec: str | Path, params: PluginParams, stream: str | None = None,
+                       acc_stream: str | None = None, extra_channels: tuple[str, ...] = (),
+                       t_range: tuple[float, float] | None = None) -> "Inputs":
+        """Load the channels ``params`` names (``ripple_input``, ``noise_channel``, ``mov_channels``) from an
+        Open Ephys recording. ``rec`` is relative to the ephys-core data root unless absolute.
+        ``acc_stream``: the stream holding ``mov_channels`` when it is not ``stream`` (e.g. ``IMUStream-A``)."""
+        from ephys_core import paths
+        from ephys_core.io import load
+
+        path = Path(rec)
+        if not path.is_absolute():
+            path = paths.data(str(rec))
+        if params.ripple_input is None:
+            raise ValueError("params.ripple_input names no channel; set it (PluginParams.with_(ripple_input=...))")
+        ts = load(path, stream=stream)
+        lo, hi = 0, ts.t.size
+        if t_range is not None:
+            lo, hi = (int(v) for v in np.searchsorted(ts.t, t_range))
+
+        def chan(name: str) -> np.ndarray:
+            if name not in ts.names:
+                raise KeyError(f"{name!r} is not a channel of {path} ({stream or 'first stream'}); it has {ts.names[:8]}...")
+            return np.asarray(ts.channel(name)[lo:hi], np.float32)
+
+        sig = chan(params.ripple_input)
+        noise = chan(params.noise_channel) if params.noise_channel else None
+        extra = {c: chan(c) for c in extra_channels}
+        acc = acc_t = acc_fs = None
+        if params.mov_channels:
+            src = load(path, stream=acc_stream) if acc_stream else ts
+            missing = [c for c in params.mov_channels if c not in src.names]
+            if missing:
+                raise KeyError(f"movement channels {missing} are not in {acc_stream or 'the stream'}")
+            m = (src.t >= ts.t[lo]) & (src.t <= ts.t[hi - 1])
+            acc = np.column_stack([np.asarray(src.channel(c))[m] for c in params.mov_channels]).astype(np.float32)
+            acc_t, acc_fs = src.t[m], float(src.fs)
+        return cls(sig, float(ts.fs), float(ts.t[lo]), noise, acc, acc_fs, acc_t, extra, str(path))
