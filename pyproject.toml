@@ -1,0 +1,40 @@
+[project]
+name = "replay"
+version = "0.1.0"
+description = "Offline backtesting of the Ripple Detector Open Ephys plugin against hand-verified sharp-wave ripples"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Nick Riveira" }]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "ephys-core",
+]
+
+[project.scripts]
+replay-backtest = "replay.cli:backtest_main"
+replay-sweep = "replay.cli:sweep_main"
+replay-gaps = "replay.cli:gaps_main"
+replay-rerun = "replay.cli:rerun_main"
+replay-compare = "replay.cli:compare_main"
+
+[tool.uv.sources]
+ephys-core = { git = "https://github.com/nriveira/ephys-core" }
+# while editing both side by side:
+# ephys-core = { path = "../ephys-core", editable = true }
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/replay"]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

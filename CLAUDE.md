@@ -1,81 +1,112 @@
 # replay
 
-Benchmark of real-time sharp-wave ripple (SWR) detection, aimed at specifying
-what closed-loop ripple disruption actually requires: which algorithm, how many
-channels, chosen how, and at what latency.
+Offline backtesting of the **Ripple Detector** Open Ephys plugin (nriveira/ripple-detector) against
+sharp-wave ripples verified by hand in ephys-core (nriveira/ephys-core). The three repositories form
+one loop: the plugin's parameters are simulated here, scored against ephys-core's labels, the results
+rank which plugin feature to build next, and recordings are rerun through Open Ephys to check the
+simulation against the real plugin and measure real latency.
 
-**Read `MANIFEST.md` first.** It holds the settled scope decisions, the study
-design, the metric definitions, and the methodological hazards. Do not
-re-litigate decisions recorded there without saying so explicitly.
+**Read `MANIFEST.md` first.** It holds the loop, the locked decisions, the scoring rules and the
+methodological hazards. Do not re-litigate decisions recorded there without saying so explicitly.
 
 ## What done looks like
 
-A decision table: for a target precision / recall / latency budget, the
-algorithm to use, the number of channels it needs, and the method for choosing
-them — with latency decomposed into filter, threshold-accumulation, buffering
-and decimation components.
+For a target precision / recall / latency budget: the plugin configuration that meets it, measured on
+hand-verified ripples, with its latency decomposed (filter, Hilbert, smoothing, time threshold, block
+wait) and confirmed by a rerun through the GUI — plus a ranked backlog of plugin features that would
+move it further.
 
 ## Structure
 
-No analysis code exists yet. As of the last update the repository contains only
-`MANIFEST.md`, `STATUS.md`, this file, and `.gitignore`.
+```
+src/replay/
+  params.py        PluginParams: the plugin's parameters under its own names; from settings.xml
+  plugin_sim.py    the plugin's online path in Python (filter, methods, calibration, vetoes, blocks)
+  data.py          Inputs: the plugin's channels from a recording, via ephys-core
+  groundtruth.py   LabelSet: ephys-core review exports (yes / no / unsure), several raters
+  scoring.py       matching, two precisions, latency, fraction remaining, veto attribution
+  backtest.py      simulate + prototype vetoes + score
+  prototypes.py    candidate features not in the plugin (sharp-wave conjunction, coincidence)
+  gaps.py          miss reasons, veto curves, one-at-a-time ranking (the plugin backlog)
+  review_queue.py  unreviewed triggers, for the next review round in ephys-core
+  sweep.py         declared sweep (TOML) -> tidy tables under results/
+  openephys.py     GUI HTTP API, rerun, decision-log reader, sim-vs-plugin comparison, stim latency
+  cli.py           replay-backtest / -sweep / -gaps / -rerun / -compare
+tools/plugin_harness.cpp   drives the plugin's own C++ detection code for the parity test
+configs/           sweep files (one per session / question)
+labels/            hand-verified label exports (committed: they are the ground truth)
+data/              gitignored — never committed
+results/           gitignored — sweep outputs
+```
 
-Intended layout, to be built:
+## Commands
 
 ```
-data/            # gitignored — ~58 GB, never committed
-scripts/         # entry points for stage 1/2/3 runs
-notebooks/       # figures and exploration
-results/         # gitignored — sweep outputs
+uv sync
+uv run pytest                                   # all tests; the parity test needs ../ripple-detector and g++
+RIPPLE_DETECTOR_DIR=/path/to/ripple-detector uv run pytest tests/test_plugin_parity.py
+uv run replay-backtest configs/example_1210.toml    # base parameters: metrics, misses, veto curves
+uv run replay-sweep configs/example_1210.toml       # the [sweep] grid -> results/<name>/<date>/
+uv run replay-gaps configs/example_1210.toml --radiatum A_CH12   # ranked backlog of changes
+uv run replay-rerun configs/example_1210.toml --chain chain.xml --record-to /path --seconds 600   # GUI running
+uv run replay-compare configs/example_1210.toml /path/to/rerun/recording
 ```
+
+## Keeping the simulation faithful
+
+`plugin_sim.py` mirrors `ripple-detector/Source/DetectionMethods` and `RippleDetector::processRipples`.
+When the plugin changes there (a method, the filter, the noise veto, calibration, a new parameter),
+change `plugin_sim.py` and `tools/plugin_harness.cpp` to match and run `tests/test_plugin_parity.py`
+against that plugin checkout: every onset must land on the same sample with the same decision. Never
+loosen that test to make it pass; a mismatch is a bug on one side. Details the parity test pins down
+(do not "simplify" them away): float32 between stages, `ceil(float fs * ms / 1000)` sample counts,
+`(float)` casts of SD parameters, RMS windows restarting at every block, calibration ending on a block
+boundary, z in the log computed with the baseline as it stands after the block.
 
 ## Data
 
-Two datasets, both under `data/` and both gitignored.
+Recordings are read through ephys-core and named relative to its data root (`ephys-paths`); no
+absolute data paths in code, configs or tests. Tests use synthetic inputs only (`tests/conftest.py`).
 
-| Path | What |
+| What | Where |
 |---|---|
-| `data/cnn-ripple/Thy7_2020-11-11_16-05-00/` | mouse, 8 ch, **fs = 30 kHz**, 12.4 min, `ripples.csv` holds 1064 expert labels as 30 kHz sample indices |
-| `data/crcns-hc11/Achilles_10252013/` | rat, `.eeg` = 134 ch @ 1250 Hz, 11.7 GB, 9.7 h; `.res`/`.clu` ×14 spike times; `.xml` + `sessInfo.mat` metadata |
+| Hand-labelled SWRs, 2026-12-10 (U1) | label CSVs exported from ephys-core review pages; copy into `labels/` |
+| The recordings | the data root (external drive), via ephys-core |
+| cnn-ripple, CRCNS hc-11 (later stage) | `data/`, gitignored; see MANIFEST §7 |
 
 Gotchas that have already cost time:
 
-- cnn-ripple's `.dat` is **30 kHz, not 1250 Hz**. Assuming the LFP rate gives a
-  297-minute recording instead of 12.4 and silently wrong ripple durations.
-  Sanity check: mean labelled ripple duration must come out near 50 ms.
-- `ripples.csv` contains at least one pair of events sharing an onset — minimum
-  inter-event interval is exactly 0.000 s. Loaders must not assume disjoint intervals.
-- `.spk` and `.fet` files are extracted but never read. Spike *times* (`.res`) are
-  what PBE detection consumes.
+- cnn-ripple's `.dat` is **30 kHz, not 1250 Hz**; mean labelled ripple duration must come out near 50 ms.
+- `ripples.csv` contains events sharing an onset; loaders must not assume disjoint intervals.
+- GLANCE LFP streams time by `sample_numbers / fs`; the decision log's `sample_number` is that stream's
+  clock, which is what `replay-compare` aligns on.
 
 ## Running and testing
 
-**Run locally, not in a cloud session.** The hc-11 LFP is 11.7 GB — far beyond
-what a remote session can stage — and extracting or sweeping it exceeds remote
-command timeouts. Cloud sessions can edit code and work with cnn-ripple; hc-11
-analysis requires local execution.
+Sweeps over long recordings and reruns through the GUI run **locally**, where the data drive and the
+Open Ephys GUI are. Cloud sessions can edit code and run the tests (synthetic data, and the parity test
+against a ripple-detector clone).
 
-Two tests are mandatory for anything in the streaming path:
+Two tests are mandatory for anything in the streaming path, prototypes included (`tests/test_causality.py`):
 
-1. **Causality test.** Feed an impulse; assert the output is identically zero
-   before t=0. `filtfilt` and any whole-recording statistic are disqualifying in
-   an online detector.
-2. **Baseline-leakage test.** Assert that running statistics are computed from
-   trailing samples only, and that the warm-up window is excluded from scoring.
+1. **Causality test.** Feed an impulse; assert the output is identically zero before t=0. `filtfilt` and
+   any whole-recording statistic are disqualifying in an online detector.
+2. **Baseline-leakage test.** Assert that running statistics are computed from trailing samples only
+   (the calibration blocks), and that the warm-up window is excluded from scoring.
 
-These exist because the easiest way for this project to produce a confident wrong
-answer is an online detector that quietly sees the future.
+These exist because the easiest way for this project to produce a confident wrong answer is an online
+detector that quietly sees the future.
 
 ## Conventions
 
 - All dates YYYY-MM-DD.
-- Never commit anything under `data/` or `results/`.
-- CRCNS credentials come from environment variables, never from a file in the repo.
-- Results are written as tidy long-format tables; the sweep is a declared
-  configuration object, not logic accumulated across scripts.
-- Headline metrics for a detector are scored against ground truth derived from
-  the *other* modality — see the scoring rule in `MANIFEST.md`. Same-modality
-  comparisons are causality-cost diagnostics and must be labelled as such.
+- Never commit anything under `data/` or `results/`. Label exports in `labels/` are committed.
+- Credentials (CRCNS and any other) come from environment variables, never from a file in the repo.
+- Results are written as tidy long-format tables; a sweep is a declared configuration file, not logic
+  accumulated across scripts.
+- Compare configurations on the same scored span (`backtest.score_sim(..., scored_from=...)`; `rank` and
+  `run_sweep` do this) — calibration length differs between configurations.
+- Report `fp_unreviewed` beside every precision: with candidate-review labels it is what is unmeasured.
 
 ## Status reporting (required — keep this section)
 

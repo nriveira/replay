@@ -1,13 +1,17 @@
 # STATUS — replay
 
-Updated: 2026-07-31
+Updated: 2026-12-15
 
 ## State
 
-Scoping is complete and recorded in `MANIFEST.md`: goal, three-stage study
-design, decomposed-latency metrics, sweep axes, and a v1 set of four online
-detectors across LFP, MUA and hybrid families. Both datasets are downloaded and
-extracted (~58 GB, gitignored); no analysis code has been written yet.
+Re-scoped on 2026-12-15 from a benchmark of textbook detectors on public datasets to the backtesting
+loop for the Ripple Detector plugin (MANIFEST.md, which keeps the public-dataset benchmark as a later
+stage). The first version of the package is built: a Python simulation of the plugin's online path that
+matches the plugin's own C++ detection code onset for onset in 41 synthetic cases (all four methods,
+filters, noise veto modes, adaptive baseline), scoring against ephys-core hand labels, miss reasons, a
+ranking of parameter and prototype-feature changes, declared TOML sweeps, a review queue, and Open Ephys
+rerun and comparison over the GUI's HTTP API. 65 tests pass on synthetic data. Nothing has been run on a
+real recording yet.
 
 ## Blockers
 
@@ -15,13 +19,14 @@ None.
 
 ## Next
 
-- Identify hc-11 CA1 pyramidal-layer channels from `.xml` and `sessInfo.mat` — due 2026-08-07
-- Implement dataset loaders and the stage-1 offline detector comparison on cnn-ripple — due 2026-08-14
-- Recreate data fetch scripts for both sources to close the reproducibility gap — due 2026-08-14
+- Copy the 2026-12-10 label exports into `labels/`, fill the session and channel names in `configs/example_1210.toml`, and run the first real backtest and gaps ranking — due 2026-12-22
+- Fidelity rerun of the 1210 session through the GUI (File Reader → Ripple Detector → Record Node) and `replay-compare` against the simulation — due 2027-01-08
+- Looped-back stimulus rerun for measured trigger latency beside the simulated one — due 2027-01-15
 
 ## References
 
-People: Nick (sole developer); data from the de la Prida lab and the Buzsáki lab
-Tools: Python (NumPy, SciPy, pandas, Matplotlib); git
-Datasets: cnn-ripple `Thy7_2020-11-11_16-05-00` (mouse, 8 ch @ 30 kHz, 12.4 min, 1064 expert-labelled ripples); CRCNS hc-11 `Achilles_10252013` (rat, 134 ch, 1250 Hz LFP, 9.7 h, spike times, no labels)
-Goal: Determine empirically what real-time SWR detection requires — algorithm, channel count, channel selection, latency — to make closed-loop ripple disruption implementable.
+People: Nick (sole developer)
+Repos: nriveira/ripple-detector (the plugin being backtested), nriveira/ephys-core (loaders, causal_swr, review pages for hand labels)
+Tools: Python (NumPy, SciPy, ephys-core), uv; g++ for the parity test; Open Ephys GUI HTTP API for reruns
+Data: U1 2026-12-10 session with hand-verified SWR labels (via ephys-core's data root); later cnn-ripple and CRCNS hc-11
+Goal: Decide every Ripple Detector change by measured precision, recall and latency on hand-verified ripples, and let the backtest rank which plugin feature to build next.
