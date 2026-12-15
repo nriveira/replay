@@ -157,7 +157,16 @@ def read_decision_log(path: str | Path) -> DecisionLog:
 
 
 def find_decision_logs(folder: str | Path) -> list[Path]:
-    return sorted(Path(folder).rglob("RippleDetector*_decisions_*.csv"))
+    """Decision logs under ``folder``, else in the session folder above it: the plugin writes its log
+    beside the Record Nodes, not inside them."""
+    folder = Path(folder)
+    for f in (folder, *folder.parents[:4]):
+        logs = sorted(f.glob("RippleDetector*_decisions_*.csv")) or sorted(f.rglob("RippleDetector*_decisions_*.csv"))
+        if logs:
+            return logs
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}", f.name):
+            break                          # the session folder: stop there
+    return []
 
 
 # ---------------------------------------------------------------------------------------- comparison
@@ -177,10 +186,54 @@ def compare_decisions(real: list[dict[str, Any]], sim: list[dict[str, Any]], fir
             used[j] = True
             pairs.append((i, j))
     agree = sum(1 for i, j in pairs if real[i]["decision"] == sim[j]["decision"] and (real[i]["veto"] or "") == (sim[j]["veto"] or ""))
+    only_real = [real[i]["sample_number"] for i in sorted(set(range(len(real))) - {i for i, _ in pairs})]
+    only_sim = [int(ss[j]) for j in np.flatnonzero(~used)]
+    shifts = [int(ss[j] - rs[i]) for i, j in pairs if ss[j] != rs[i]]
+    # the n_* fields are the counts; the lists keep the first 50 of each, for a look
     return {"n_real": len(real), "n_sim": len(sim), "matched": len(pairs), "same_decision": agree,
-            "only_real": [real[i]["sample_number"] for i in sorted(set(range(len(real))) - {i for i, _ in pairs})][:50],
-            "only_sim": [int(ss[j]) for j in np.flatnonzero(~used)][:50],
-            "shift_samples": [int(ss[j] - rs[i]) for i, j in pairs if ss[j] != rs[i]][:50]}
+            "n_only_real": len(only_real), "n_only_sim": len(only_sim), "n_shifted": len(shifts),
+            "exact": len(pairs) - len(shifts),
+            "only_real": only_real[:50], "only_sim": only_sim[:50], "shift_samples": shifts[:50]}
+
+
+def fit_baseline_from_log(real: list[dict[str, Any]], feature: np.ndarray, first_sample: int = 0) -> dict[str, float]:
+    """The plugin's baseline (mean, SD of the feature) backed out of its decision log.
+
+    The log's ``ripple_z`` at each onset is (feature - mean) / SD with the plugin's baseline; the
+    simulation's feature on the same samples is the same feature (the parity test's contract), so a
+    least-squares line through (feature, z) gives SD = 1 / slope and mean = -intercept / slope. Use it
+    when the plugin calibrated before Record was pressed: the recording does not hold its calibration.
+    ``r`` near 1 says the baseline was constant (Fixed); an Adaptive baseline drifts and the fit is an
+    average. Feed the result to ``plugin_sim.simulate(baseline=...)`` for a fidelity check only."""
+    f = np.asarray(feature, float)
+    idx = np.array([d["sample_number"] - first_sample for d in real], np.int64)
+    z = np.array([float(d.get("ripple_z", math.nan)) for d in real], float)
+    ok = (idx >= 0) & (idx < f.size) & np.isfinite(z)
+    if ok.sum() < 3:
+        raise ValueError("fewer than 3 logged onsets inside the recording: cannot fit the plugin's baseline")
+    fv, z = f[idx[ok]], z[ok]
+    if fv.std() == 0:
+        raise ValueError("the feature is constant at the logged onsets")
+    (a, b), *_ = np.linalg.lstsq(np.c_[fv, np.ones_like(fv)], z, rcond=None)
+    resid = z - (a * fv + b)
+    return {"mean": float(-b / a), "sd": float(1.0 / a), "r": float(np.corrcoef(fv, z)[0, 1]),
+            "resid_z_median_abs": float(np.median(np.abs(resid))), "n": int(ok.sum())}
+
+
+def read_plugin_ttl(record_node: str | Path, stream: str | None = None, line: int | None = None) -> np.ndarray:
+    """Sample numbers of the Ripple Detector's TTL rising edges, as a Record Node saved them
+    (``events/Ripple_Detector-<id>.<stream>/TTL``). For plugin builds without a decision log, these are
+    the only record of what fired. ``line`` (1-based) keeps one TTL line; the Ripple Out line carries
+    the movement output too when both were set to the same line."""
+    folders = [p for p in Path(record_node).glob("experiment*/recording*/events/Ripple_Detector-*")
+               if stream is None or p.name.endswith("." + stream)]
+    if not folders:
+        raise FileNotFoundError(f"no Ripple Detector events under {record_node}" + (f" for {stream}" if stream else ""))
+    ttl = folders[0] / "TTL"
+    states = np.load(ttl / "states.npy")
+    sn = np.load(ttl / "sample_numbers.npy").astype(np.int64)
+    rising = states > 0 if line is None else states == line
+    return np.sort(sn[rising])
 
 
 def stim_latency(onset_s: np.ndarray, stim_on_s: np.ndarray, window_s: float = 0.5) -> np.ndarray:

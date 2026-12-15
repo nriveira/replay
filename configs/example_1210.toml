@@ -22,6 +22,7 @@ combine = "majority"
 from_settings = false
 detect_method = "Hilbert"
 ripple_std = 4.5
+time_thresh = 1                                   # ms; as run on 1210 and 1215 (plugin default is 10)
 smooth_ms = 4
 filter = "Band+Notch"
 filt_lo = 150

@@ -100,11 +100,15 @@ def score(decisions: Iterable[dict[str, Any]], labels: LabelSet, scored_from: fl
     tp = int(m["tp"])
     fp_c, fp_u = int(m["fp"]), int(m["unreviewed"])
     minutes = (t1 - t0) / 60.0
-    tp_rows = [d for d in fired if d["match"] == "tp"]
+    imputed = lab.extra.get("extent_imputed")
+    tp_all = [d for d in fired if d["match"] == "tp"]
+    # latency needs a measured start: events whose extent was imputed are left out of these statistics
+    tp_rows = [d for d in tp_all if imputed is None or not bool(imputed[d["event"]])]
     lat = np.array([d["latency_start_ms"] for d in tp_rows])
     latp = np.array([d["latency_peak_ms"] for d in tp_rows])
     latp = latp[np.isfinite(latp)]
     frac = np.array([d["fraction_remaining"] for d in tp_rows])
+    n_meas = int((lab.positives & ~np.asarray(imputed, bool)).sum()) if imputed is not None else n_pos
     metrics = {
         "scored_s": t1 - t0,
         "n_labelled_yes": n_pos, "n_labelled_no": int((lab.label == NO).sum()), "n_labelled_unsure": int((lab.label == UNSURE).sum()),
@@ -117,11 +121,13 @@ def score(decisions: Iterable[dict[str, Any]], labels: LabelSet, scored_from: fl
         "precision_lower": tp / (tp + fp_c + fp_u) if tp + fp_c + fp_u else math.nan,
         "fp_per_min_confirmed": fp_c / minutes if minutes > 0 else math.nan,
         "fp_per_min_upper": (fp_c + fp_u) / minutes if minutes > 0 else math.nan,
+        "n_latency_events": len(tp_rows),
         "latency_start_ms_median": _pct(lat, 50), "latency_start_ms_p10": _pct(lat, 10), "latency_start_ms_p90": _pct(lat, 90),
         "latency_peak_ms_median": _pct(latp, 50),
         "fired_before_peak": float(np.mean(latp < 0)) if latp.size else math.nan,
         "fraction_remaining_median": _pct(frac, 50),
-        "useful_recall": (float(np.sum(frac > 0.5)) / n_pos) if n_pos else math.nan,   # caught with over half the ripple left
+        # caught with over half the ripple left, of the positives whose extent was measured
+        "useful_recall": (float(np.sum(frac > 0.5)) / n_meas) if n_meas else math.nan,
     }
     p, r = metrics["precision_reviewed"], metrics["recall"]
     # no true positive means F1 = 0 (also when nothing fired and precision is undefined); NaN only without positives

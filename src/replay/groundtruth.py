@@ -71,10 +71,17 @@ class LabelSet:
     @classmethod
     def from_review_csv(cls, paths: str | Path | Iterable[str | Path], span: tuple[float, float] | None = None,
                         time_col: str = "t", start_col: str = "start", end_col: str = "end", peak_col: str = "peak_t",
-                        exhaustive: bool = False, combine: str = "majority") -> "LabelSet":
+                        exhaustive: bool = False, combine: str = "majority",
+                        impute_ms: tuple[float, float] | None = None) -> "LabelSet":
         """One or more CSVs exported from an ephys-core review page (several raters: one file each, or a
         ``rater`` column). ``combine``: ``majority`` (ties and unsure -> unsure), ``any_yes`` or ``all_yes``.
-        Unlabelled rows become ``unsure``. ``span`` defaults to the first start to the last end."""
+        Unlabelled rows become ``unsure``. ``span`` defaults to the first start to the last end.
+
+        Rows without ``start`` / ``end`` (candidates proposed by the online detector, whose extent was
+        never measured) get an imputed extent around ``t``: ``impute_ms`` = (before, after) when given,
+        else half of ``duration_ms`` on each side when that column is there, else 25 ms each side. They are
+        flagged in ``extra["extent_imputed"]``, and scoring leaves them out of every latency and
+        fraction-remaining statistic (a latency to a guessed start means nothing)."""
         paths = [paths] if isinstance(paths, (str, Path)) else list(paths)
         rows: dict[str, dict] = {}
         votes: dict[str, list[str]] = {}
@@ -93,8 +100,19 @@ class LabelSet:
         keys = list(rows)
         lab = np.array([_combine(votes.get(k, []), combine) for k in keys])
         t = np.array([float(rows[k][time_col]) for k in keys])
-        start = np.array([float(rows[k].get(start_col) or rows[k][time_col]) for k in keys])
-        end = np.array([float(rows[k].get(end_col) or rows[k][time_col]) for k in keys])
+        missing = np.array([not (rows[k].get(start_col) or "").strip() or not (rows[k].get(end_col) or "").strip()
+                            for k in keys])
+        start, end = t.copy(), t.copy()
+        for i, k in enumerate(keys):
+            if not missing[i]:
+                start[i], end[i] = float(rows[k][start_col]), float(rows[k][end_col])
+                continue
+            if impute_ms is not None:
+                b, a = impute_ms
+            else:
+                d = rows[k].get("duration_ms")
+                b = a = float(d) / 2 if d not in (None, "") and float(d) > 0 else 25.0
+            start[i], end[i] = t[i] - b / 1000.0, t[i] + a / 1000.0
         peak = np.array([float(rows[k][peak_col]) if rows[k].get(peak_col) not in (None, "") else np.nan for k in keys])
         if span is None:
             span = (float(start.min()), float(end.max()))
@@ -106,6 +124,7 @@ class LabelSet:
                 extra[col] = np.array([float(rows[k][col]) if rows[k].get(col) not in (None, "") else np.nan for k in keys])
             except ValueError:
                 pass
+        extra["extent_imputed"] = missing
         return cls(t, start, end, lab, peak, span, exhaustive, ", ".join(map(str, paths)), tuple(sorted(raters)), extra)
 
     @classmethod

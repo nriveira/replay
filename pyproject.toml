@@ -17,6 +17,7 @@ replay-sweep = "replay.cli:sweep_main"
 replay-gaps = "replay.cli:gaps_main"
 replay-rerun = "replay.cli:rerun_main"
 replay-compare = "replay.cli:compare_main"
+replay-init = "replay.cli:init_main"
 
 [tool.uv.sources]
 ephys-core = { git = "https://github.com/nriveira/ephys-core" }

@@ -352,8 +352,16 @@ def _blocks(n: int, block: int) -> np.ndarray:
 
 def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndarray | None = None,
              acc: np.ndarray | None = None, acc_fs: float | None = None, acc_t: np.ndarray | None = None,
-             t0: float = 0.0) -> SimResult:
+             t0: float = 0.0, baseline: tuple[float, float] | None = None,
+             noise_baseline: tuple[float, float] | None = None) -> SimResult:
     """Run the plugin on ``signal`` (the Ripple Input channel at the detection rate ``fs``, µV).
+
+    ``baseline`` (mean, SD of the feature): the plugin had already calibrated before ``signal`` starts
+    (it calibrates at acquisition start, and Record is often pressed later). No calibration is run,
+    detection starts at sample 0 and the baseline starts from these values (``noise_baseline`` for the
+    noise channel, required when the noise veto is on). For fidelity checks against a decision log
+    (``replay.openephys.fit_baseline_from_log``), never for choosing parameters: the values are
+    fitted to the plugin's own outputs over the recording.
 
     ``noise``: the Noise Input channel, same samples. ``acc``: (m, k) accelerometer axes in the
     plugin's input units (``acc_scale`` converts), sampled at ``acc_fs`` with times ``acc_t`` on the
@@ -370,6 +378,8 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
     if p.noise_channel is not None and noise is None:
         raise ValueError("params name a noise channel but no noise samples were given")
     use_noise = noise if p.noise_channel is not None else None
+    if baseline is not None and use_noise is not None and p.noise_vetoes and noise_baseline is None:
+        raise ValueError("a forced baseline with the noise veto on needs noise_baseline too")
 
     # 1-2. subtract, filter
     sos = filter_sos(p, fs)
@@ -418,6 +428,8 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
         if points >= calib_points:
             calib_blocks = b + 1
             break
+    if baseline is not None:
+        calib_blocks = 0                 # calibrated before this recording began
     calib_end = int(edges[calib_blocks])
     sample_block = np.repeat(np.arange(nb), np.diff(edges))
     adapt_ok_samples = include_block[sample_block] if gated else None   # immobile blocks also gate adaptation
@@ -452,7 +464,7 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
         in_calib = starts < calib_end
         w_block = np.searchsorted(edges, starts, "right") - 1
         inc = include_block[w_block] & in_calib
-        base = Baseline.of(rms[inc])
+        base = Baseline.of(rms[inc]) if baseline is None else _forced(baseline)
         feature = np.repeat(rms, w_end - starts).astype(f32)
         first_w = int(np.searchsorted(starts, calib_end))
         alpha = (np.minimum(rs, edges[w_block + 1] - edges[w_block]).astype(float) / (p.adapt_tau * float(fs32))
@@ -463,7 +475,7 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
         noisy_w = None
         if nsig is not None:
             ns, nr = rms_windows(nsig, rs, p.block_size)
-            nbase = Baseline.of(nr[inc])
+            nbase = Baseline.of(nr[inc]) if baseline is None else _forced(noise_baseline)
             nsd = noise_sd if noise_sd > 0 else onset_sd
             _, nthr, nbm, nbs = _rms_events(ns, nr, w_end, first_w, nbase, nsd, 0, 0, alpha, adapt_w)
             noisy_w = nr > nthr
@@ -488,7 +500,7 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
         L = max(1, _ms_to_samples(fs32, float(f32(p.smooth_ms))))
         feat = smooth(raw_feature(sig, p.detect_method, fs32, p.hilbert_ms), L)
         inc_s = include_block[sample_block][:calib_end]
-        base = Baseline.of(feat[:calib_end][inc_s])
+        base = Baseline.of(feat[:calib_end][inc_s]) if baseline is None else _forced(baseline)
         alpha = 1.0 / (p.adapt_tau * float(fs32)) if adaptive else 0.0
         min_dur = max(1, _ms_to_samples(fs32, int(p.time_thresh)))
         max_dur = _ms_to_samples(fs32, int(p.max_dur)) if p.max_dur > 0 else 0
@@ -498,7 +510,7 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
         nfeat = None
         if nsig is not None:
             nfeat = smooth(raw_feature(nsig, p.detect_method, fs32, p.hilbert_ms), L)
-            nbase = Baseline.of(nfeat[:calib_end][inc_s])
+            nbase = Baseline.of(nfeat[:calib_end][inc_s]) if baseline is None else _forced(noise_baseline)
             noise_base = (nbase.mean, nbase.sd)
             n_on = noise_sd if noise_sd > 0 else onset_sd
             n_off = min(offset_sd, noise_sd) if noise_sd > 0 else offset_sd
@@ -544,6 +556,11 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
     return SimResult(params=p, fs=float(fs), t0=float(t0), n_samples=n, calib_end=calib_end,
                      calib_elapsed_s=calib_end / fs, baseline_mean=base.mean, baseline_sd=base.sd,
                      noise_baseline=noise_base, decisions=decisions, feature=feature, delays_ms=delays)
+
+
+def _forced(mean_sd: tuple[float, float]) -> Baseline:
+    m, sd = (float(v) for v in mean_sd)
+    return Baseline(m, sd * sd, 1)
 
 
 def _centre(p: PluginParams) -> float:
