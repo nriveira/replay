@@ -58,7 +58,8 @@ argument — and so that the backtest itself says which plugin feature to build 
    `replay.prototypes` the plugin does not have: build it) or `system` (block size, i.e. the GUI's buffer).
 5. **Review.** Triggers that fall on no reviewed candidate are *unreviewed*; `queue.csv` lists them across a
    sweep, most-disputed first, for an ephys-core review page. The exported labels join the label set.
-6. **Rerun.** `openephys.rerun` loads a saved chain (File Reader → Ripple Detector → Record Node), sets the
+6. **Rerun.** `replay-export` writes the session as one stream the File Reader can play (the plugin's channels
+   and the accelerometer held at the detection rate, with the original clock in a manifest). `openephys.rerun` loads a saved chain (File Reader → Ripple Detector → Record Node), sets the
    parameters over the GUI's HTTP API, records, stops. `replay-compare` checks the plugin's decision log
    against the simulation on the rerun's own samples. With a stimulus looped back to an acquisition board's
    digital input, the recording also holds measured trigger latency.
@@ -150,8 +151,15 @@ base rate.
 
 ## 8. Open questions
 
-- The exact folder and channel names of the 1210 session, and where its label CSVs live (to be copied into
-  `labels/`).
+- (Answered 2026-12-15) 1210 is `U1/20261210RecordWVideo/2026-12-10_17-27-41`, Record Node 121, BroadbandStream-B,
+  input A_CH6; labels in `labels/20261210_swr_v1_labels.csv`, extents in `labels/20261210_swr_v1_extents.csv`.
+- What block size the GUI really delivered on 1210: the audio buffer (64 at 96 kHz) gives 20 samples, but a
+  GLANCE packet may be larger. With 20, 904 of 1 502 plugin TTLs fall within 2 ms of a simulated onset; the
+  rerun through the File Reader (`replay-export`) is the way to settle it.
+- Can the File Reader start mid-file, and does its playback keep the export's sample numbers or count from 0?
+  `replay-versus --rerun-offset auto` handles both, but check on the first rerun.
+- Does the plugin's ACC m/s2 veto take movement channels from its own (30 kHz) stream? `replay-export` puts the
+  held accelerometer there because the File Reader plays one stream.
 - Whether the GUI build in use has Calibrate On (ripple-detector PR 2 is still open); `rerun` reports
   parameters the plugin refuses.
 - The objective for ranking: F1 on reviewed events, or precision at a recall floor with a latency ceiling?

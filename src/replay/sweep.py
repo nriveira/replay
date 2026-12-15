@@ -69,7 +69,9 @@ class Sweep:
         span = tuple(self.labels["span"]) if "span" in self.labels else None
         imp = tuple(self.labels["impute_ms"]) if "impute_ms" in self.labels else None
         return LabelSet.from_review_csv(files, span=span, exhaustive=self.labels.get("exhaustive", False),
-                                        combine=self.labels.get("combine", "majority"), impute_ms=imp)
+                                        combine=self.labels.get("combine", "majority"), impute_ms=imp,
+                                        extent_file=(self.root / self.labels["extent_file"]) if "extent_file" in self.labels else None,
+                                        extent_cols=tuple(self.labels.get("extent_cols", ("hb_start", "hb_end", "hb_peak"))))
 
     def inputs(self, base: PluginParams) -> Inputs:
         r = self.recording

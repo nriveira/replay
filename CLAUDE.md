@@ -30,8 +30,11 @@ src/replay/
   gaps.py          miss reasons, veto curves, one-at-a-time ranking (the plugin backlog)
   review_queue.py  unreviewed triggers, for the next review round in ephys-core
   sweep.py         declared sweep (TOML) -> tidy tables under results/
-  openephys.py     GUI HTTP API, rerun, decision-log reader, sim-vs-plugin comparison, stim latency
-  cli.py           replay-backtest / -sweep / -gaps / -rerun / -compare
+  openephys.py     GUI HTTP API, rerun, decision-log / TTL readers, sim-vs-plugin comparison, baseline from log
+  session.py       a session folder -> how the loop ran (Record Node, streams, channels, block size, warnings)
+  export.py        a session -> one stream the File Reader plays through the real plugin, + original clock
+  versus.py        plugin as run vs rerun vs simulation, scored side by side, onset agreement
+  cli.py           replay-init / -backtest / -sweep / -gaps / -export / -rerun / -compare / -versus
 tools/plugin_harness.cpp   drives the plugin's own C++ detection code for the parity test
 configs/           sweep files (one per session / question)
 labels/            hand-verified label exports (committed: they are the ground truth)
@@ -43,6 +46,7 @@ results/           gitignored — sweep outputs
 
 ```
 uv sync
+uv run replay-init U1/20261210RecordWVideo/2026-12-10_17-27-41 --labels ../labels/20261210_swr_v1_labels.csv --out configs/u1_20261210_as_run.toml
 uv run pytest                                   # all tests; the parity test needs ../ripple-detector and g++
 RIPPLE_DETECTOR_DIR=/path/to/ripple-detector uv run pytest tests/test_plugin_parity.py
 uv run replay-backtest configs/example_1210.toml    # base parameters: metrics, misses, veto curves
@@ -50,6 +54,9 @@ uv run replay-sweep configs/example_1210.toml       # the [sweep] grid -> result
 uv run replay-gaps configs/example_1210.toml --radiatum A_CH12   # ranked backlog of changes
 uv run replay-rerun configs/example_1210.toml --chain chain.xml --record-to /path --seconds 600   # GUI running
 uv run replay-compare configs/example_1210.toml /path/to/rerun/recording
+uv run replay-compare configs/u1_20261210_as_run.toml --ttl          # older plugin builds: against its TTL output
+uv run replay-export configs/u1_20261210_as_run.toml /path/to/export   # one stream for the File Reader
+uv run replay-versus /path/to/export/<name>_export.toml --plugin <session folder> --rerun <rerun folder>
 ```
 
 ## Keeping the simulation faithful
@@ -78,6 +85,12 @@ Gotchas that have already cost time:
 
 - cnn-ripple's `.dat` is **30 kHz, not 1250 Hz**; mean labelled ripple duration must come out near 50 ms.
 - `ripples.csv` contains events sharing an onset; loaders must not assume disjoint intervals.
+- GLANCE broadband streams skip sample numbers (19 times, 0.37 s, on 2026-12-10): the plugin processes the samples
+  it gets, so decisions are simulated gap-free and timed through `Inputs.t` (do not assume `t0 + i / fs`).
+- The plugin calibrates at acquisition start, usually before Record: the recording does not hold its calibration.
+  `replay-compare --baseline-from-log` backs the plugin's baseline out of the decision log (fidelity only).
+- On 2026-12-10 an older plugin build ran (RMS, Adaptive, no decision log, no in-plugin filter) behind an Open Ephys
+  Bandpass Filter; Record Node 121 recorded after both, so its BroadbandStream-B is the plugin's input.
 - GLANCE LFP streams time by `sample_numbers / fs`; the decision log's `sample_number` is that stream's
   clock, which is what `replay-compare` aligns on.
 

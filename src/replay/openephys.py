@@ -90,7 +90,8 @@ class OpenEphysAPI:
 
 
 def rerun(api: OpenEphysAPI, params: PluginParams, record_to: str | Path, seconds: float,
-          config: str | Path | None = None, stream_index: int = 0, tag: str = "replay") -> dict[str, Any]:
+          config: str | Path | None = None, stream_index: int = 0, tag: str = "replay",
+          channel_values: dict[str, Any] | None = None) -> dict[str, Any]:
     """Load ``config`` (optional), set the Ripple Detector's parameters on ``stream_index``, record
     ``seconds`` (calibration included: acquisition and recording start together), stop.
     Returns what was set and refused, the audio buffer, and the newest folder under ``record_to``."""
@@ -101,7 +102,10 @@ def rerun(api: OpenEphysAPI, params: PluginParams, record_to: str | Path, second
         time.sleep(2.0)
     pid = api.ripple_detector()
     applied, refused = {}, {}
-    for name, value in params.plugin_values().items():
+    # channel_values: ripple_input / noise_channel (1-based, 0 = none) and mov_channels, from a replay
+    # export's manifest; otherwise the chain XML's own channel choice stands
+    values = {**params.plugin_values(), **(channel_values or {})}
+    for name, value in values.items():
         try:
             api.set_stream_param(pid, stream_index, name, value)
             applied[name] = value

@@ -72,13 +72,16 @@ class LabelSet:
     def from_review_csv(cls, paths: str | Path | Iterable[str | Path], span: tuple[float, float] | None = None,
                         time_col: str = "t", start_col: str = "start", end_col: str = "end", peak_col: str = "peak_t",
                         exhaustive: bool = False, combine: str = "majority",
-                        impute_ms: tuple[float, float] | None = None) -> "LabelSet":
+                        impute_ms: tuple[float, float] | None = None, extent_file: str | Path | None = None,
+                        extent_cols: tuple[str, str, str] = ("hb_start", "hb_end", "hb_peak")) -> "LabelSet":
         """One or more CSVs exported from an ephys-core review page (several raters: one file each, or a
         ``rater`` column). ``combine``: ``majority`` (ties and unsure -> unsure), ``any_yes`` or ``all_yes``.
         Unlabelled rows become ``unsure``. ``span`` defaults to the first start to the last end.
 
-        Rows without ``start`` / ``end`` (candidates proposed by the online detector, whose extent was
-        never measured) get an imputed extent around ``t``: ``impute_ms`` = (before, after) when given,
+        Rows without ``start`` / ``end`` (candidates proposed by the online detector) take their extent
+        from ``extent_file`` when given: a CSV keyed by ``id`` (ephys-core's candidates.csv) whose
+        ``extent_cols`` (start, end, peak) were measured offline, e.g. from the ripple-band envelope.
+        Those rows are flagged in ``extra["extent_from_file"]``. Rows still without one get an imputed extent around ``t``: ``impute_ms`` = (before, after) when given,
         else half of ``duration_ms`` on each side when that column is there, else 25 ms each side. They are
         flagged in ``extra["extent_imputed"]``, and scoring leaves them out of every latency and
         fraction-remaining statistic (a latency to a guessed start means nothing)."""
@@ -99,6 +102,20 @@ class LabelSet:
             raise ValueError(f"no events in {paths}")
         keys = list(rows)
         lab = np.array([_combine(votes.get(k, []), combine) for k in keys])
+        if extent_file is not None:
+            with open(extent_file, newline="") as fh:
+                ext = {r["id"]: r for r in csv.DictReader(_skip_comments(fh)) if r.get("id")}
+            s_c, e_c, p_c = extent_cols
+            from_file = []
+            for k in keys:
+                r, x = rows[k], ext.get(rows[k].get("id", ""))
+                take = (x is not None and not (r.get(start_col) or "").strip() and (x.get(s_c) or "").strip()
+                        and (x.get(e_c) or "").strip())
+                if take:
+                    rows[k] = r = dict(r, **{start_col: x[s_c], end_col: x[e_c]})
+                    if not (r.get(peak_col) or "").strip() and (x.get(p_c) or "").strip():
+                        r[peak_col] = x[p_c]
+                from_file.append(bool(take))
         t = np.array([float(rows[k][time_col]) for k in keys])
         missing = np.array([not (rows[k].get(start_col) or "").strip() or not (rows[k].get(end_col) or "").strip()
                             for k in keys])
@@ -125,6 +142,8 @@ class LabelSet:
             except ValueError:
                 pass
         extra["extent_imputed"] = missing
+        if extent_file is not None:
+            extra["extent_from_file"] = np.array(from_file)
         return cls(t, start, end, lab, peak, span, exhaustive, ", ".join(map(str, paths)), tuple(sorted(raters)), extra)
 
     @classmethod

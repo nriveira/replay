@@ -29,6 +29,35 @@ class Inputs:
     acc_t: np.ndarray | None = None          # s, same clock as t0
     extra: dict[str, np.ndarray] = field(default_factory=dict)   # more channels at fs, for prototype features
     source: str = ""
+    t: np.ndarray | None = None              # recording time of every sample, when sample numbers skip (else t0 + i / fs)
+
+    def __post_init__(self) -> None:
+        if self.t is not None and self.t.size != self.signal.size:
+            raise ValueError("t must give one time per sample")
+
+    def times(self, idx: np.ndarray | int) -> np.ndarray:
+        """Recording time of sample indices: through ``t`` when the recording has gaps."""
+        idx = np.asarray(idx)
+        return self.t[idx] if self.t is not None else self.t0 + idx / self.fs
+
+    def index_of(self, sample_numbers: np.ndarray) -> np.ndarray:
+        """Recording sample numbers (``t * fs``, as the decision log and TTL events give them) -> indices
+        into ``signal``; -1 outside it."""
+        sn = np.asarray(sample_numbers, np.int64)
+        if self.t is None:
+            idx = sn - int(round(self.t0 * self.fs))
+        else:
+            rec = np.round(self.t * self.fs).astype(np.int64)
+            idx = np.searchsorted(rec, sn)
+            idx = np.where((idx < rec.size) & (rec[np.minimum(idx, rec.size - 1)] == sn), idx, -1)
+        return np.where((idx >= 0) & (idx < self.signal.size), idx, -1)
+
+    def contiguous_time(self, rec_t: np.ndarray) -> np.ndarray:
+        """Recording times -> the gap-free clock ``t0 + i / fs`` the plugin (and the simulation) runs on.
+        The plugin never sees a gap in sample numbers: it processes the samples it gets."""
+        if self.t is None:
+            return np.asarray(rec_t, float)
+        return np.interp(rec_t, self.t, self.t0 + np.arange(self.t.size) / self.fs)
 
     @property
     def duration_s(self) -> float:
@@ -43,8 +72,9 @@ class Inputs:
         if acc is not None and acc_t is not None:
             m = (acc_t >= t0) & (acc_t < t1)
             acc, acc_t = acc[m], acc_t[m]
-        return Inputs(self.signal[i0:i1], self.fs, self.t0 + i0 / self.fs, cut(self.noise), acc, self.acc_fs, acc_t,
-                      {k: v[i0:i1] for k, v in self.extra.items()}, self.source)
+        t0_new = float(self.t[i0]) if self.t is not None and i0 < self.t.size else self.t0 + i0 / self.fs
+        return Inputs(self.signal[i0:i1], self.fs, t0_new, cut(self.noise), acc, self.acc_fs, acc_t,
+                      {k: v[i0:i1] for k, v in self.extra.items()}, self.source, cut(self.t))
 
     @classmethod
     def from_recording(cls, rec: str | Path, params: PluginParams, stream: str | None = None,
@@ -92,4 +122,8 @@ class Inputs:
             m = (src.t >= ts.t[lo]) & (src.t <= ts.t[hi - 1])
             acc = np.column_stack([np.asarray(src.channel(c))[m] for c in params.mov_channels]).astype(np.float32)
             acc_t, acc_fs = src.t[m], float(src.fs)
-        return cls(sig, float(ts.fs), float(ts.t[lo]), noise, acc, acc_fs, acc_t, extra, str(path))
+        t = np.asarray(ts.t[lo:hi], float)
+        # GLANCE recordings skip sample numbers now and then (19 times, 0.37 s in all, on 2026-12-10); keep
+        # the true times so decisions land on the labels' clock, else drop the array
+        regular = t.size < 2 or abs((t[-1] - t[0]) * float(ts.fs) - (t.size - 1)) < 0.5
+        return cls(sig, float(ts.fs), float(t[0]), noise, acc, acc_fs, acc_t, extra, str(path), None if regular else t)

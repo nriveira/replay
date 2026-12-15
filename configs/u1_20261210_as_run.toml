@@ -1,0 +1,34 @@
+# Written by replay-init from 2026-12-10_17-27-41 (2026-12-15): the plugin as it ran on 2026-12-10, with the hand labels.
+# Paths under [recording] are relative to the ephys-core data root when they are not absolute.
+
+name = "u1_20261210_1727_as_run"
+
+[recording]
+path = "U1/20261210RecordWVideo/2026-12-10_17-27-41/Record Node 121"
+stream = "BroadbandStream-B"
+
+[labels]
+files = ["../labels/20261210_swr_v1_labels.csv"]
+exhaustive = false
+combine = "majority"
+# 400 of the 556 candidates are the plugin's own online triggers, reviewed without a start / end: take their
+# extent from the offline ripple-band envelope (ephys-core candidates.csv, hb_*); the rest are measured
+extent_file = "../labels/20261210_swr_v1_extents.csv"
+
+[base]
+# what settings.xml says the plugin ran with; channels resolved from 1-based indices to names
+from_settings = true
+ripple_input = "A_CH6"
+noise_channel = ""
+block_size = 20   # audio buffer 64 samples at 96000 Hz -> about 20 samples of 30000 Hz per block; a source that delivers in its own packets can make blocks larger: check with replay-compare --ttl
+# NOTE: the plugin's input went through Bandpass Filter 132 (150.0-250.0 Hz on ch 1-32); Record Node 121 recorded after it, so the simulation sees the same samples. Leave the in-plugin filter as saved, do not add Bandpass Filter's filter again.
+# NOTE: settings.xml lacks parameters newer plugin builds save (acc_thresh, calib_on, filter, hilbert_ms, noise_mode): an older build ran; replay uses the plugin defaults for them, which for that build means 'not there' (no in-plugin filter, noise veto, accelerometer veto)
+# NOTE: no decision log in the session folder (plugin build before the log): fidelity can only be checked against the plugin's TTL output (replay-compare --ttl)
+# NOTE: RMS windows restart every block: with 20-sample blocks the 64-sample window is cut to 20; the block size decides this run's feature
+
+[sweep]
+# e.g. ripple_std = [2.5, 3.0, 3.5]
+
+[scoring]
+pre_ms = 20
+post_ms = 0

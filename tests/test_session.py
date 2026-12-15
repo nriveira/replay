@@ -162,3 +162,25 @@ def test_imputed_extents_stay_out_of_latency(tmp_path):
     assert m["useful_recall"] == pytest.approx(1.0)                         # of the one measured positive
     lab2 = LabelSet.from_review_csv(f, span=(0, 40), impute_ms=(30, 5))
     assert np.allclose([lab2.start[1], lab2.end[1]], [19.97, 20.005])
+
+
+def test_sample_number_gaps_keep_decisions_on_the_recording_clock(synth):
+    """The plugin runs on the samples it gets; a skip in sample numbers moves every later decision's
+    recording time (and the accelerometer must follow the samples, not the wall clock)."""
+    from dataclasses import replace as dc_replace
+    inputs, _ = synth
+    n = inputs.signal.size
+    gap_at, gap = n // 2, 0.25                           # 0.25 s of sample numbers skipped half way
+    t = inputs.t0 + np.arange(n) / inputs.fs
+    t[gap_at:] += gap
+    acc_t = inputs.acc_t + np.where(inputs.acc_t >= t[gap_at - 1], gap, 0.0)
+    gappy = dc_replace(inputs, t=t, acc_t=acc_t)
+    p = PluginParams(detect_method="Hilbert", ripple_std=3.0, time_thresh=1, smooth_ms=4, filter="Band+Notch",
+                     ripple_input="SIG", mov_detect="ACC m/s2", mov_channels=("X", "Y", "Z"), block_size=256)
+    plain, shifted = run_sim(inputs, p), run_sim(gappy, p)
+    assert [d["sample_number"] for d in plain.decisions] == [d["sample_number"] for d in shifted.decisions]
+    assert [d["decision"] for d in plain.decisions] == [d["decision"] for d in shifted.decisions]
+    for a, b in zip(plain.decisions, shifted.decisions):
+        assert b["time_s"] - a["time_s"] == pytest.approx(gap if a["sample_number"] >= gap_at else 0.0)
+    sn = [b["recording_sample"] for b in shifted.decisions]
+    assert gappy.index_of(sn).tolist() == [b["sample_number"] for b in shifted.decisions]

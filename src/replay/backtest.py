@@ -14,9 +14,21 @@ from .prototypes import Prototype
 from .scoring import Score, score
 
 
-def run_sim(inputs: Inputs, params: PluginParams) -> SimResult:
-    return simulate(inputs.signal, inputs.fs, params, noise=inputs.noise, acc=inputs.acc, acc_fs=inputs.acc_fs,
-                    acc_t=inputs.acc_t, t0=inputs.t0)
+def run_sim(inputs: Inputs, params: PluginParams, **kw) -> SimResult:
+    """Simulate on ``inputs``; ``kw`` goes to ``plugin_sim.simulate`` (e.g. ``baseline``). When the
+    recording skips sample numbers, the accelerometer is put on the plugin's gap-free clock and each
+    decision's ``time_s`` and ``recording_sample`` come from the recording's own clock."""
+    acc_t = inputs.acc_t
+    if inputs.t is not None and acc_t is not None:
+        acc_t = inputs.contiguous_time(acc_t)
+    sim = simulate(inputs.signal, inputs.fs, params, noise=inputs.noise, acc=inputs.acc, acc_fs=inputs.acc_fs,
+                   acc_t=acc_t, t0=inputs.t0, **kw)
+    for d in sim.decisions:
+        d["time_s"] = float(inputs.times(d["sample_number"]))
+        d["recording_sample"] = int(round(d["time_s"] * inputs.fs))
+        d["recording_decided_sample"] = int(round(float(inputs.times(min(d["decided_sample"], inputs.signal.size - 1)))
+                                                  * inputs.fs))
+    return sim
 
 
 def apply_prototypes(sim: SimResult, inputs: Inputs, prototypes: Iterable[Prototype]) -> SimResult:
