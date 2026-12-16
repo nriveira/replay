@@ -144,3 +144,63 @@ def test_gaps(tmp_path):
     (ana / "20261215" / "replay" / "results" / "u1_20261215_1227_x").mkdir(parents=True)
     c = {x.folder.split("/")[-1]: x for x in scan(root)}["2026-12-15_12-27-56"]
     assert c.stage == "backtested" and c.gaps == ["review page", "labeled"]
+
+
+def _perf_fixture(root):
+    ana = root / "_analysis"
+    swr = ana / "20261210" / "swr"
+    (swr / "evaluation.json").write_text(json.dumps({"n_yes": 73, "n_no": 447, "note": "candidate review", "detectors": [
+        {"extent": "detector", "detector": "offline swr_laminar (kept)", "n_events_total": 146, "precision": 0.189, "recall": 0.342, "F1": 0.244},
+        {"extent": "detector", "detector": "online Ripple Detector", "n_events_total": 1527, "precision": 0.132, "recall": 0.712, "F1": 0.223},
+        {"extent": "detector", "detector": "EKL Kay", "n_events_total": 1070, "precision": 0.109, "recall": 0.274, "F1": 0.156},
+        {"extent": "hilbert", "detector": "online Ripple Detector", "precision": 0.12, "recall": 0.57, "F1": 0.2}]}))
+    (swr / "causal").mkdir()
+    (swr / "causal" / "results.json").write_text(json.dumps({"best": {"bandpass + Hilbert power": {
+        "threshold_sd": 2, "events": 1214, "per_min": 105.1, "precision": 0.476, "recall": 0.405, "F1": 0.438,
+        "unlabelled_events": 1149}}}))
+    (swr / "review" / "browse.html").write_text("<p>browse</p>")
+    # a drive sweep file scored on proxy labels, and a repo one on hand labels, both on the 1210 session
+    cfg = ana / "20261210" / "replay" / "configs"
+    cfg.mkdir(parents=True)
+    (cfg / "a.toml").write_text('name = "u9_proxy"\n[recording]\npath = "/x/U9/20261210RecordWVideo/2026-12-10_17-27-41/Record Node 121"\n'
+                                '[labels]\nfiles = ["../labels/U9_offline_proxy_labels.csv"]\n')
+    bt = ana / "20261210" / "replay" / "results" / "u9_proxy" / "backtest"
+    bt.mkdir(parents=True)
+    (bt / "metrics.json").write_text(json.dumps({"recall": 0.5, "precision_reviewed": 0.5, "n_fired": 10,
+                                                 "fp_unreviewed": 3, "fp_per_min_upper": 2.0}))
+    repo = root.parent / "repo"
+    (repo / "configs").mkdir(parents=True)
+    rc = repo / "configs" / "hand.toml"
+    rc.write_text('name = "u9_designs"\n[recording]\npath = "U9/20261210RecordWVideo/2026-12-10_17-27-41/Record Node 110"\n'
+                  '[labels]\nfiles = ["../labels/20261210_swr_v1_labels.csv"]\n')
+    runs = repo / "results" / "u9_designs" / "designs" / "2026-12-15_120000"
+    runs.mkdir(parents=True)
+    with open(runs / "runs.csv", "w") as fh:
+        fh.write("run,d.label,platform,recall,precision_reviewed,f1_reviewed,n_fired,fp_per_min_upper,fp_unreviewed,latency_start_ms_median\n"
+                 "d0,iir 2 | rms,fpga,0.30,0.20,0.24,100,8.0,50,12.0\n"
+                 "d1,iir 4 | rms,pc,0.90,0.10,0.18,900,60.0,800,20.0\n"      # above the rate budget: not shown
+                 "d2,fir 101 | env,pc,0.10,0.30,0.15,40,3.0,20,25.0\n")
+    return repo, rc
+
+
+def test_performance(tmp_path):
+    root = animal(tmp_path)
+    repo, rc = _perf_fixture(root)
+    dash = Dashboard(root, tmp_path / "m.toml", repo_configs=[rc], results_dirs=[repo / "results"])
+    ss = dash.sessions()
+    pf = dash.performance(ss)
+    p = pf["U9/2026-12-10_17-27-41"]
+    assert p.plugin.name == "online Ripple Detector" and p.plugin.recall == 0.712
+    assert p.best(online=True).name == "bandpass + Hilbert power"
+    assert p.best(online=False).name == "offline swr_laminar (kept)"
+    assert sum(d.kind == "plugin" for d in p.detectors) == 1      # the second extent's rows are dropped
+    names = [(d.name, d.kind, d.labels) for d in p.detectors]
+    assert ("u9_proxy", "simulation", "proxy") in names
+    designs = [d for d in p.detectors if d.kind == "design"]
+    assert [d.name for d in designs] == ["iir 2 | rms [fpga]", "fir 101 | env [pc]"]     # by recall, within budget
+    assert p.links["browse ripples"].endswith("review/browse.html")
+    assert pf["U9/2026-12-01_10-00-00"].detectors == []
+    page = dash.page()
+    assert "plugin as run: P <b>0.13</b> · R <b>0.71</b>" in page
+    assert '/files/_analysis/20261210/swr/review/browse.html' in page and "view ripples" in page
+    assert "not scored yet" in page

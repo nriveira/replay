@@ -396,6 +396,7 @@ def sessions_main(argv: list[str] | None = None) -> None:
     ap.add_argument("animal", help="the animal's folder (e.g. U1); relative to the ephys-core data root unless absolute")
     ap.add_argument("--meta", default=str(repo / "metadata" / "sessions.toml"), help="behavioural context file")
     ap.add_argument("--analysis", help="analysis folder (default: <animal>/_analysis)")
+    ap.add_argument("--results", default=str(repo / "results"), help="replay results folder (sweeps, designs)")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--html", help="write a static page here instead of serving")
     ap.add_argument("--json", action="store_true", help="print the scan as JSON and exit")
@@ -406,9 +407,13 @@ def sessions_main(argv: list[str] | None = None) -> None:
         from ephys_core import paths
         root = paths.data(a.animal)
     dash = Dashboard(root, Path(a.meta), Path(a.analysis) if a.analysis else None,
-                     sorted((repo / "configs").glob("*.toml")), sorted((repo / "labels").glob("*_labels*.csv")))
+                     sorted((repo / "configs").glob("*.toml")), sorted((repo / "labels").glob("*_labels*.csv")),
+                     [Path(a.results)])
     if a.json:
-        print(json.dumps([s.to_dict() for s in dash.sessions()], indent=1))
+        from dataclasses import asdict
+        ss = dash.sessions()
+        pf = dash.performance(ss)
+        print(json.dumps([{**s.to_dict(), "performance": asdict(pf[s.key])} for s in ss], indent=1))
         return
     if a.html:
         Path(a.html).write_text(dash.page(live=False))

@@ -57,7 +57,9 @@ accelerometer-SD gate. Gates add no latency and under 25 operations per IMU samp
 `replay-sessions U1` (2026-12-16) serves a local page listing every recording session with its pipeline stage read
 from the drive (recorded, video, decision log, analyzed, review page, labeled, backtested) and an editable
 behavioural context (sleep box, linear track, open field) kept in `metadata/sessions.toml`. On U1 today: 12
-sessions; 6 analyzed, 1210 and the three 1215 sessions fully hand-labeled, 1216 labeling under way (72 of 289).
+sessions; 6 analyzed, 1210 and the three 1215 sessions fully hand-labeled, 1216 labeling under way (72 of 289). Each session also shows the plugin as it ran against the other detectors
+on the hand labels (offline swr_laminar, NSS, EKL, causal variants, replay simulations and sweeps, proxy-scored
+runs flagged) with a link to view the individual ripples.
 
 ## Blockers
 

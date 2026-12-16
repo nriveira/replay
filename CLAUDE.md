@@ -39,6 +39,8 @@ src/replay/
   filterstudy.py   one-at-a-time filter changes, each across thresholds, read at a fixed false-trigger rate,
                    with paired block-bootstrap intervals
   catalog.py       every recording session of an animal and its pipeline stage, read from the drive; context metadata
+  performance.py   per session: the plugin as run vs the other detectors (evaluation.json, causal variants, replay
+                   runs on hand or proxy labels), and links to view the individual ripples
   dashboard.py     the session status page (local server, Save writes metadata/sessions.toml)
   cli.py           replay-sessions / replay-init / -backtest / -sweep / -gaps / -export / -rerun / -compare / -versus / -designs / -filters
 tools/plugin_harness.cpp   drives the plugin's own C++ detection code for the parity test

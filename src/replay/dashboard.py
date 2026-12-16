@@ -8,6 +8,7 @@ server, read-only and confined to the animal's folder. ``--html out.html`` write
 from __future__ import annotations
 
 import html
+from dataclasses import asdict
 import json
 import mimetypes
 import threading
@@ -16,6 +17,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 from .catalog import CONTEXTS, STAGES, SessionStatus, load_metadata, scan, update_metadata
+from .performance import Performance, collect, read_configs
 
 COLOURS = {"done": "#1a7f37", "partial": "#bf8700", "missing": "#afb8c1", "n/a": "#d0d7de"}
 SHORT = {"recorded": "rec", "video": "video", "decision log": "log", "analyzed": "analyzed",
@@ -33,11 +35,17 @@ tr.day td{background:#f6f8fa;font-weight:600;color:#57606a;padding:4px 10px}
 .chip{display:inline-block;padding:1px 7px;border-radius:10px;margin:0 3px 3px 0;font-size:12px;color:#fff;cursor:help}
 .chip.missing{color:#57606a;background:#eaeef2!important} .gap{color:#9a6700;font-size:12px;font-weight:400}
 td.sess{white-space:nowrap}
+table.perf{width:auto;margin-top:4px} table.perf td,table.perf th{padding:2px 6px;font-size:12px;border-bottom:1px solid #eaeef2;
+ position:static;background:none} table.perf td.n{text-align:right;font-variant-numeric:tabular-nums}
+.head{font-size:13px} .head b{font-variant-numeric:tabular-nums} .proxy{color:#9a6700}
+.rip{display:inline-block;margin-top:4px;font-weight:600}
+td.pipe{min-width:240px;max-width:300px} table.perf td{white-space:nowrap} table.perf td.note{white-space:normal;min-width:220px;color:#57606a}
+.scroll{overflow-x:auto;max-width:820px}
 .stage{font-weight:600;white-space:nowrap} .detail{color:#57606a;font-size:12px;margin-top:3px;max-width:520px}
 .detail div{margin:1px 0} .detail b{color:#1f2328;font-weight:600}
 a{color:#0969da;text-decoration:none} a:hover{text-decoration:underline}
 select,input{font:inherit;padding:3px 5px;border:1px solid #d0d7de;border-radius:5px}
-input.notes{width:220px} input.arena{width:130px}
+input.notes{width:160px} input.arena{width:110px}
 button{font:inherit;padding:3px 10px;border-radius:5px;border:1px solid #d0d7de;background:#f6f8fa;cursor:pointer}
 .ctx{white-space:nowrap} .guess{color:#9a6700;font-size:12px} .ok{color:#1a7f37;font-size:12px}
 .legend .pill{cursor:default}
@@ -70,15 +78,72 @@ def _link(rel: str, label: str, live: bool, root: Path) -> str:
     return f'<a href="{href}" target="_blank">{html.escape(label)}</a>'
 
 
-def render(sessions: list[SessionStatus], root: Path, meta_path: Path, live: bool = True) -> str:
+def _num(v: float | None, fmt: str = "{:.2f}") -> str:
+    return "–" if v is None else fmt.format(v)
+
+
+def _href(path: str, live: bool, root: Path) -> str:
+    p = Path(path)
+    try:
+        rel = p.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return p.as_uri()
+    return "/files/" + quote(rel) if live else (root / rel).as_uri()
+
+
+def render_perf(perf: Performance | None, live: bool, root: Path) -> str:
+    if perf is None or (not perf.detectors and not perf.links):
+        return '<span class="detail">not scored yet</span>'
+    out = []
+    pl, on, off = perf.plugin, perf.best(online=True), perf.best(online=False)
+    if pl:
+        out.append(f'<div class="head">plugin as run: P <b>{_num(pl.precision)}</b> · R <b>{_num(pl.recall)}</b> · '
+                   f'F1 <b>{_num(pl.f1)}</b></div>')
+    for label, d in (("best online-capable", on), ("best offline", off)):
+        if d:
+            out.append(f'<div class="detail">{label}: {html.escape(d.name)} F1 {_num(d.f1)} '
+                       f'(P {_num(d.precision)}, R {_num(d.recall)})</div>')
+    if not pl and not on and not off and perf.detectors:
+        out.append('<div class="detail proxy">only scored against offline proxy labels</div>')
+    if perf.n_yes is not None:
+        out.append(f'<div class="detail">hand labels: {perf.n_yes} yes / {perf.n_no} no</div>')
+    rip = perf.links.get("browse ripples") or perf.links.get("review page")
+    if rip:
+        out.append(f'<a class="rip" href="{_href(rip, live, root)}" target="_blank">view ripples ↗</a>')
+    if perf.detectors:
+        rows = []
+        for d in perf.detectors:
+            lab = '<span class="proxy">proxy</span>' if d.labels == "proxy" else "hand"
+            rows.append(f"<tr><td>{html.escape(d.name)}</td><td>{html.escape(d.kind)}</td><td>{lab}</td>"
+                        f"<td class=n>{_num(d.precision)}</td><td class=n>{_num(d.recall)}</td>"
+                        f"<td class=n>{_num(d.f1)}</td><td class=n>{_num(d.events, '{:.0f}')}</td>"
+                        f"<td class=n>{_num(d.per_min, '{:.1f}')}</td><td class=n>{_num(d.latency_ms, '{:.1f}')}</td>"
+                        f"<td class=note>{html.escape(d.note)}</td></tr>")
+        notes = "".join(f"<div>{html.escape(n)}</div>" for n in perf.notes)
+        out.append(f'<details><summary>all detectors ({len(perf.detectors)})</summary><div class="scroll"><table class="perf"><tr>'
+                   "<th>detector</th><th>kind</th><th>labels</th><th>precision</th><th>recall</th><th>F1</th>"
+                   "<th>events</th><th>/min</th><th>latency ms</th><th></th></tr>"
+                   f"{''.join(rows)}</table></div><div class='detail'>{notes}"
+                   "<div>Precision is on reviewed events; recall is of the labelled ripples (a candidate review). "
+                   "Proxy labels are the offline detector's verdicts: agreement, not accuracy.</div></div></details>")
+    other = " · ".join(f'<a href="{_href(v, live, root)}" target="_blank">{html.escape(k)}</a>'
+                       for k, v in perf.links.items() if k not in ("browse ripples",))
+    if other:
+        out.append(f'<div class="detail">{other}</div>')
+    return "".join(out)
+
+
+def render(sessions: list[SessionStatus], root: Path, meta_path: Path, live: bool = True,
+           perf: dict[str, Performance] | None = None) -> str:
+    perf = perf or {}
     tally = {s: sum(1 for x in sessions if x.stages[s].state == "done") for s in STAGES}
-    head = "".join(f"<th>{s}</th>" for s in ["Session", "Stage", "Pipeline", "What the animal was doing"])
+    head = "".join(f"<th>{s}</th>" for s in ["Session", "Stage", "Pipeline", "Detector performance", "What the animal was doing"])
     rows, day = [], None
     for x in sessions:
         if x.day != day:
             day = x.day
             n = sum(1 for y in sessions if y.day == day)
-            rows.append(f'<tr class="day"><td colspan="4">{day} · {n} recording{"s" * (n > 1)}</td></tr>')
+            rows.append(f'<tr class="day"><td colspan="5">{day} · {n} recording{"s" * (n > 1)}</td></tr>')
         pills, details = [], []
         for name in STAGES:
             st = x.stages[name]
@@ -108,8 +173,8 @@ def render(sessions: list[SessionStatus], root: Path, meta_path: Path, live: boo
             f'<tr class="s" data-context="{html.escape(x.context)}" data-stage="{html.escape(x.stage)}">'
             f"<td class='sess'><b>{x.time[:5]}</b><div class='detail'>{html.escape(x.folder.split('/')[-1])}{analysis}</div></td>"
             f'<td class="stage">{html.escape(x.stage)}{gaps}</td>'
-            f"<td>{''.join(pills)}<details><summary>details</summary><div class='detail'>{''.join(details)}</div>"
-            f"</details></td><td>{ctx}</td></tr>")
+            f"<td class='pipe'>{''.join(pills)}<details><summary>details</summary><div class='detail'>{''.join(details)}</div>"
+            f"</details></td><td>{render_perf(perf.get(x.key), live, root)}</td><td>{ctx}</td></tr>")
     legend = " ".join(f'<span><span class="pill" style="background:{c}"></span>{s}</span>' for s, c in COLOURS.items()
                       if s != "n/a")
     fctx = "".join(f"<option>{c}</option>" for c in CONTEXTS)
@@ -147,7 +212,9 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/":
                 return self._send(200, self.app.page().encode())
             if path == "/api/sessions":
-                body = json.dumps([s.to_dict() for s in self.app.sessions()], indent=1)
+                ss = self.app.sessions()
+                pf = self.app.performance(ss)
+                body = json.dumps([{**s.to_dict(), "performance": asdict(pf[s.key])} for s in ss], indent=1)
                 return self._send(200, body.encode(), "application/json")
             if path.startswith("/files/"):
                 f = self.app.resolve(unquote(path[len("/files/"):]))
@@ -177,16 +244,26 @@ class _Handler(BaseHTTPRequestHandler):
 
 class Dashboard:
     def __init__(self, root: Path, meta_path: Path, analysis_dir: Path | None = None,
-                 repo_configs: list[Path] | None = None, repo_labels: list[Path] | None = None):
+                 repo_configs: list[Path] | None = None, repo_labels: list[Path] | None = None,
+                 results_dirs: list[Path] | None = None):
         self.root, self.meta_path, self.analysis_dir = Path(root), Path(meta_path), analysis_dir
         self.repo_configs, self.repo_labels = repo_configs or [], repo_labels or []
+        self.results_dirs = [Path(d) for d in (results_dirs or [])]
         self.lock = threading.Lock()
 
     def sessions(self) -> list[SessionStatus]:
         return scan(self.root, load_metadata(self.meta_path), self.analysis_dir, self.repo_configs, self.repo_labels)
 
+    def performance(self, sessions: list[SessionStatus]) -> dict[str, Performance]:
+        ana = self.analysis_dir or self.root / "_analysis"
+        drive_cfgs = sorted(ana.glob("*/replay/configs/*.toml"))
+        configs = read_configs(self.repo_configs + drive_cfgs, self.results_dirs)
+        return {s.key: collect(s.folder.split("/")[-1], ana / s.analysis_key if s.analysis_key else None, configs)
+                for s in sessions}
+
     def page(self, live: bool = True) -> str:
-        return render(self.sessions(), self.root, self.meta_path, live)
+        sessions = self.sessions()
+        return render(sessions, self.root, self.meta_path, live, self.performance(sessions))
 
     def resolve(self, rel: str) -> Path | None:
         """A file under the animal folder, or None (no escaping it with .. or links)."""
