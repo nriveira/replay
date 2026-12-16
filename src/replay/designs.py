@@ -54,13 +54,14 @@ class Design:
     hop: int = 1
     calib_s: float = 20.0
     decim: str = ""                       # "" | cic:<R>:<N>: CIC decimator (N stages, by R) before the filter
+    gate: str = ""                        # movement gate on triggers (replay.movement), e.g. "acc:500:1.2|hang:300"
 
     @property
     def R(self) -> int:
         return int(self.decim.split(":")[1]) if self.decim else 1
 
     def label(self) -> str:
-        return self.name or ((f"{self.decim} -> " if self.decim else "") + f"{self.filter} {self.band[0]:g}-{self.band[1]:g} | {self.feature} | sm {self.smooth_ms:g} | "
+        return self.name or ((f"{self.decim} -> " if self.decim else "") + (f"[{self.gate}] " if self.gate else "") + f"{self.filter} {self.band[0]:g}-{self.band[1]:g} | {self.feature} | sm {self.smooth_ms:g} | "
                              f"{self.onset_sd:g}/{self.offset_sd:g} SD | {self.min_ms:g} ms | hop {self.hop}")
 
     def with_(self, **kw: Any) -> "Design":

@@ -43,7 +43,16 @@ smoothing, rectified +1.1 points of recall, all inside their intervals, latency 
 decimating to 2.5 kHz before the same Butterworth and RMS gains +3.7 points [+2.3, +5.4] for +0.4 ms at a
 twelfth of the multiplies, but only near this trigger rate (the curves cross above ~70 / min). A FIR
 band-pass after the CIC (61-101 taps at 2.5 kHz) loses 15-24 points: its 12-20 ms of delay puts triggers
-after the ripple. 86 tests pass on synthetic data.
+after the ripple.
+
+Movement gates from the IMU (`configs/u1_20261210_movement.toml`, `movement.py`; same rate and intervals;
+a trigger is vetoed by the last IMU sample that had arrived, so no look-ahead): at the plugin's rate
+(52 / min) gates lift precision from 0.10 to 0.21-0.34 (significant) and recall by 4-8 points, but only a
+gyro gate at 200 deg/s is established (+6.6 [+4.2, +9.0]). The plugin's own 1.2 m/s2 accelerometer veto
+cannot reach that rate (the rat moved ~85% of the session). At stricter budgets the gates multiply recall:
+at 10 false-or-unreviewed / min recall goes 0.04 -> 0.24 with the plugin's veto, 0.255 with a 300 ms
+accelerometer-SD gate. Gates add no latency and under 25 operations per IMU sample. One session only.
+115 tests pass on synthetic data.
 
 ## Blockers
 
@@ -51,6 +60,7 @@ None.
 
 ## Next
 
+- Score movement gates on the 2026-12-15 sessions (IMU recorded) before choosing one to build into the plugin — due 2027-01-08
 - First rerun through Open Ephys: `replay-export` the 2026-12-10 session, play it with File Reader -> Ripple Detector -> Record Node, then `replay-versus` plugin vs rerun vs simulation — due 2026-12-22
 - Extend the design grid below 3 SD and add shorter wavelets (2-3 cycles) and adaptive baselines; rank on precision at a recall floor with a latency ceiling — due 2026-12-29
 - Label the 2026-12-15 review pages so the current plugin build is scored on hand labels, not offline proxies — due 2027-01-08

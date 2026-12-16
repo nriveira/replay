@@ -32,6 +32,7 @@ import numpy as np
 
 from .designs import Design, cost, detect, feature
 from .groundtruth import NO, YES, LabelSet
+from .movement import apply_gate, gate_cost
 from .scoring import score
 
 
@@ -105,17 +106,25 @@ def study(inputs, labels: LabelSet, base: Design, oat: dict[str, list[Any]], thr
     fs = float(inputs.fs)
     sets = settings(base, oat, interactions)
     runs = []        # (change, design, thr, decisions, calib_end_time)
+    cache: dict[tuple, np.ndarray] = {}
     for i, (change, d) in enumerate(sets):
         if progress:
             progress(f"{i + 1}/{len(sets)} {change}")
-        f = feature(inputs.signal, d, fs)
+        key = (d.decim, d.filter, d.band, d.feature, d.smooth_ms)     # gates and thresholds share the trace
+        if key not in cache:
+            cache.clear()
+            cache[key] = feature(inputs.signal, d, fs)
+        f = cache[key]
         for thr in thresholds:
             dd = d.with_(onset_sd=float(thr), offset_sd=min(d.offset_sd, float(thr)))
             r = detect(inputs.signal, dd, fs, feat=f)
             for row in r["decisions"]:
                 row["time_s"] = float(inputs.times(row["decided_sample"]))
+            if d.gate:
+                if inputs.imu is None:
+                    raise ValueError(f"{change}: a movement gate needs inputs.imu")
+                apply_gate(r["decisions"], inputs.imu, inputs.imu_t, inputs.imu_fs, d.gate)
             runs.append((change, d, float(thr), r["decisions"], float(inputs.times(min(r["calib_end"], inputs.signal.size - 1)))))
-        del f
     t0 = max(r[4] for r in runs)
     t1 = float(inputs.times(inputs.signal.size - 1))
     lab = labels.restrict(t0, t1)
@@ -125,8 +134,8 @@ def study(inputs, labels: LabelSet, base: Design, oat: dict[str, list[Any]], thr
         sc = score(dec, labels, t0, t1, pre_ms, post_ms)
         counts[(change, thr)] = _block_counts(sc.decisions, lab, t0, block_s, nb)
         curves.append({"change": change, "onset_sd": thr, **{f"d.{k}": v for k, v in d.to_dict().items()
-                                                                if k in ("filter", "band", "feature", "hop")},
-                       **cost(d, fs), **sc.metrics})
+                                                                if k in ("filter", "band", "feature", "hop", "decim", "gate")},
+                       **cost(d, fs), **gate_cost(d.gate), "n_gated": sum(x["veto"] == "movement" for x in dec), **sc.metrics})
     rng = np.random.default_rng(seed)
     boots = rng.integers(0, nb, size=(n_boot, nb))
     by = {}
@@ -159,7 +168,11 @@ def study(inputs, labels: LabelSet, base: Design, oat: dict[str, list[Any]], thr
     ref_counts = counts[("reference", ref_best["onset_sd"])]
     ref_boot_f1 = _f1(ref_counts[boots].sum(axis=1))
     ref_at, ref_at_c = at_rate("reference", by["reference"], ref_rate)
+    def precision_of(c: np.ndarray) -> np.ndarray:
+        return np.divide(c[..., 0], c[..., 0] + c[..., 1], out=np.zeros(c.shape[:-1]), where=(c[..., 0] + c[..., 1]) > 0)
+
     ref_boot_rec = recall_of(ref_at_c[boots].sum(axis=1))
+    ref_boot_prec = precision_of(ref_at_c[boots].sum(axis=1))
     thr_lo, thr_hi = min(thresholds), max(thresholds)
     summary = []
     for change, rows in by.items():
@@ -170,9 +183,10 @@ def study(inputs, labels: LabelSet, base: Design, oat: dict[str, list[Any]], thr
         d_boot = _f1(bc[boots].sum(axis=1)) - ref_boot_f1
         lo, hi = np.percentile(d_boot, [2.5, 97.5])
         r_lo, r_hi = np.percentile(recall_of(ac[boots].sum(axis=1)) - ref_boot_rec, [2.5, 97.5])
+        p_lo, p_hi = np.percentile(precision_of(ac[boots].sum(axis=1)) - ref_boot_prec, [2.5, 97.5])
         summary.append({
             "change": change, "filter": rows[0]["d.filter"], "band": rows[0]["d.band"], "feature": rows[0]["d.feature"],
-            "macs_per_sample": rows[0]["macs_per_sample"], "delay_filter_ms": rows[0]["delay_filter_ms"],
+            "macs_per_sample": rows[0]["macs_per_sample"], "gate": rows[0].get("d.gate", ""), "delay_filter_ms": rows[0]["delay_filter_ms"],
             "best_onset_sd": b["onset_sd"], "f1": b["f1_reviewed"], "recall": b["recall"],
             "precision_reviewed": b["precision_reviewed"], "fp_unreviewed": b["fp_unreviewed"],
             "fp_per_min_upper": b["fp_per_min_upper"], "latency_ms": b["latency_start_ms_median"],
@@ -185,6 +199,7 @@ def study(inputs, labels: LabelSet, base: Design, oat: dict[str, list[Any]], thr
             "d_recall_at_ref_rate": a["recall"] - ref_at["recall"],
             "d_recall_ci_lo": float(r_lo), "d_recall_ci_hi": float(r_hi), "d_recall_established": bool(r_lo > 0 or r_hi < 0),
             "d_precision_at_ref_rate": a["precision_reviewed"] - ref_at["precision_reviewed"],
+            "d_precision_ci_lo": float(p_lo), "d_precision_ci_hi": float(p_hi),
             "d_latency_ms_at_ref_rate": a["latency_start_ms_median"] - ref_at["latency_start_ms_median"],
         })
     summary.sort(key=lambda r: (r["change"] != "reference", -r["d_recall_at_ref_rate"]))

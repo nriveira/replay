@@ -1,0 +1,57 @@
+# Movement gates from the headstage IMU on the 2026-12-10 hand labels (replay-filters with [filters.oat] gate).
+# Reference: the ripple path as run on 2026-12-10 (Butterworth 2, 150-250 Hz, RMS 64 samples, 20-sample blocks)
+# with no movement veto (the 1210 build had none). Each gate vetoes triggers while the IMU says "moving"
+# (replay.movement); every setting is read at the plugin's own false-or-unreviewed trigger rate (51.8 / min).
+# On 1210 the rat was rarely still: the plugin's 1.2 m/s^2 marks ~85 % of the session as moving, so the
+# thresholds below span the IMU statistics' 10th-75th percentiles.
+
+name = "u1_20261210_movement"
+
+[recording]
+path = "U1/20261210RecordWVideo/2026-12-10_17-27-41/Record Node 110"
+stream = "BroadbandStream-A"
+acc_stream = "IMUStream-A"
+
+[labels]
+files = ["../labels/20261210_swr_v1_labels.csv"]
+extent_file = "../labels/20261210_swr_v1_extents.csv"
+exhaustive = false
+combine = "majority"
+
+[base]
+ripple_input = "A_CH6"
+block_size = 20
+
+[scoring]
+pre_ms = 20
+post_ms = 0
+
+[filters]
+thresholds = [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0]
+rate_per_min = 51.8
+block_s = 60
+interactions = []
+
+[filters.reference]
+filter = "iir:butter:2"
+band = [150, 250]
+feature = "rms:2.133"
+smooth_ms = 0
+offset_sd = 2
+min_ms = 1
+refr_ms = 140
+hop = 20
+calib_s = 20
+
+[filters.oat]
+gate = ["acc:500:1.2", "acc:500:2.4", "acc:500:3.6", "acc:500:5.0", "acc:200:3.6",
+        "gyro:200:40", "gyro:200:80", "gyro:200:120", "gyro:200:200",
+        "accsd:300:0.5", "accsd:300:1.0", "accsd:300:2.0",
+        "jerk:200:60", "jerk:200:120", "jerk:200:250",
+        "acc:500:3.6|gyro:200:120", "acc:500:3.6|hang:300", "gyro:200:120|hang:300",
+        "acc:500:2.4|gyro:200:80|hang:300"]
+variant = [
+  { name = "CIC 12x4 front end, no gate", decim = "cic:12:4" },
+  { name = "CIC 12x4 + gate acc:500:3.6", decim = "cic:12:4", gate = "acc:500:3.6" },
+  { name = "CIC 12x4 + gate gyro:200:120", decim = "cic:12:4", gate = "gyro:200:120" },
+]

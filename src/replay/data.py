@@ -30,6 +30,9 @@ class Inputs:
     extra: dict[str, np.ndarray] = field(default_factory=dict)   # more channels at fs, for prototype features
     source: str = ""
     t: np.ndarray | None = None              # recording time of every sample, when sample numbers skip (else t0 + i / fs)
+    imu: dict[str, np.ndarray] | None = None  # 'acc' (n, 3) m/s^2, 'gyro' (n, 3) deg/s, for movement gates (replay.movement)
+    imu_t: np.ndarray | None = None          # s, recording clock
+    imu_fs: float | None = None
 
     def __post_init__(self) -> None:
         if self.t is not None and self.t.size != self.signal.size:
