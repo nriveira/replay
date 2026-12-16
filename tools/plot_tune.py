@@ -60,6 +60,10 @@ def profile(folder: Path, out: Path) -> None:
             ax.scatter([i], [100 * float(r.at_recall)], s=70 if chosen else 34, zorder=3,
                        facecolor=(ORANGE if chosen else BLUE) if inr else "white",
                        edgecolor="white" if inr else (ORANGE if chosen else BLUE), linewidth=1.5 if inr else 2)
+        for i, r in d.iterrows():
+            if r.get("tuned_with", ""):
+                ax.annotate(r.tuned_with.replace(", ", "\n").replace("_", " "), (i, 100 * float(r.at_recall)),
+                            xytext=(0, 7), textcoords="offset points", ha="center", va="bottom", fontsize=6.8, color=TX2)
         ax.axhline(100 * start.recall, color=REF, lw=1, ls=(0, (3, 3)), zorder=1)
         ax.set_xticks(x)
         ax.set_xticklabels([v if len(v) < 10 else v.replace("/", "/\n") for v in d.value], fontsize=8,
@@ -110,7 +114,7 @@ def compare(folders: list[Path], out: Path) -> None:
                 ax.scatter([100 * float(r[col])], [i], s=64, zorder=3, facecolor=c if inr else "white",
                            edgecolor="white" if inr else c, linewidth=2)
                 if m == 1:
-                    ax.text(1.02, i, f"{float(r.latency_ms):.1f} ms", transform=ax.get_yaxis_transform(), va="center",
+                    ax.text(1.02, i, f"{float(r.latency_ms):.1f} ms" if np.isfinite(float(r.latency_ms)) else "no triggers", transform=ax.get_yaxis_transform(), va="center",
                             fontsize=8.5, color=TX2)
             ax.axvline(base, color=REF, lw=1, ls=(0, (3, 3)), zorder=1)
             ax.set_yticks(range(len(C)))

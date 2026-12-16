@@ -52,7 +52,18 @@ gyro gate at 200 deg/s is established (+6.6 [+4.2, +9.0]). The plugin's own 1.2 
 cannot reach that rate (the rat moved ~85% of the session). At stricter budgets the gates multiply recall:
 at 10 false-or-unreviewed / min recall goes 0.04 -> 0.24 with the plugin's veto, 0.255 with a 300 ms
 accelerometer-SD gate. Gates add no latency and under 25 operations per IMU sample. One session only.
-115 tests pass on synthetic data.
+
+`replay-tune` (2026-12-16) searches every detection-relevant parameter the plugin registers (`replay.space`; a
+test parses ripple-detector's registerParameters and fails when one is missing), at a fixed trigger rate, from
+the 1210 as-run settings on the raw channel with the band-pass moved into the plugin. At 52 / min the as-run
+settings are already near the best: the optimum (Envelope, no smoothing, Offset 1.5 SD, Refractory 300 ms,
+Adapt Tau 15 s) gains +3.4 points of recall [-5.7, +14], not established; no movement veto helps at that rate.
+At 10 / min the plugin's own accelerometer veto retuned (ACC m/s2, 2.4 m/s2 over 100 ms, Adapt Tau 5 s, RMS as
+run, Onset 4.1 SD) lifts recall from 0.10 to 0.38 [+16, +39 points] and precision from 0.10 to 0.35, latency
+14.7 ms; the veto at its defaults (1.2 m/s2, 500 ms) gives 0.28. IMU gyro / acceleration-SD gates add nothing on
+top. The plugin's own defaults fire nothing on this recording with 20-sample blocks (Time Thresh. 10 ms). Settings
+ready to paste: `best.toml` / `best_plugin_values.json` per rate. The optimum is chosen on the data it is scored on:
+optimistic until checked on another session. 186 tests pass (synthetic, plus parity against ripple-detector 2fce0d5).
 
 `replay-sessions U1` (2026-12-16) serves a local page listing every recording session with its pipeline stage read
 from the drive (recorded, video, decision log, analyzed, review page, labeled, backtested) and an editable
@@ -67,6 +78,7 @@ None.
 
 ## Next
 
+- Check the 1210 optimums on the 1215 / 1216 hand labels (`replay-tune` with `[tune] params = []` scores a fixed configuration) before changing the plugin's settings — due 2026-12-29
 - Confirm or correct the behavioural context of each U1 session in `replay-sessions` (three are inferred from notes, nine are blank) — due 2026-12-22
 - Score movement gates on the 2026-12-15 sessions (IMU recorded) before choosing one to build into the plugin — due 2027-01-08
 - First rerun through Open Ephys: `replay-export` the 2026-12-10 session, play it with File Reader -> Ripple Detector -> Record Node, then `replay-versus` plugin vs rerun vs simulation — due 2026-12-22

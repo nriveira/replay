@@ -234,8 +234,10 @@ def _with_dependents(ev: Evaluator, p: PluginParams, s: Spec, v: Any, specs: lis
     return best
 
 
-def profile(ev: Evaluator, best: Point, specs: list[Spec]) -> list[dict[str, Any]]:
-    """Every parameter that applies at the optimum, one at a time over its grid, the rest at the optimum."""
+def profile(ev: Evaluator, best: Point, specs: list[Spec], latency_max_ms: float | None = None,
+            min_gain: float = 0.005) -> list[dict[str, Any]]:
+    """Every parameter that applies at the optimum, one at a time over its grid, the rest at the optimum
+    (a categorical value that switches on other settings, such as Mov. Detect ACC m/s2, with those tuned)."""
     rows = []
     for s in specs:
         if not s.when(best.params):
@@ -249,15 +251,16 @@ def profile(ev: Evaluator, best: Point, specs: list[Spec]) -> list[dict[str, Any
             except TypeError:
                 pass
         for v in vals:
-            pt = ev.evaluate(best.params.with_(**{s.name: v}))
+            pt = _with_dependents(ev, best.params, s, v, specs, latency_max_ms, min_gain, [], 0)
             rows.append(_row(pt, s.name, 0, _fmt(v), getattr(best.params, s.name), v == getattr(best.params, s.name)))
             rows[-1]["group"] = s.group
+            rows[-1]["tuned_with"] = describe(pt.params, best.params.with_(**{s.name: v})).replace("(as started)", "")
     return rows
 
 
 def _row(pt: Point, param: str, rnd: int, value: str, current: Any, chosen: bool) -> dict[str, Any]:
     return {"round": rnd, "param": param, "value": value, "current": _fmt(current) if current is not None else "",
-            "chosen": bool(chosen), "config": describe(pt.params), "gate": pt.gate,
+            "chosen": bool(chosen), "config": describe(pt.params), "gate": pt.gate, "tuned_with": "",
             **{f"at_{k}": v for k, v in pt.at.items()}}
 
 
@@ -309,7 +312,7 @@ def tune(inputs, labels: LabelSet, start: PluginParams, *, rate_per_min: float, 
     ev = Evaluator(inputs, labels, rate_per_min, scored_from, pre_ms=pre_ms, post_ms=post_ms, block_s=block_s,
                    progress=progress)
     best, trace = search(ev, start, specs, latency_max_ms, rounds, min_gain)
-    prof = profile(ev, best, specs)
+    prof = profile(ev, best, specs, latency_max_ms, min_gain)
     named = {"start": ev.evaluate(start)}
     for name, p in (compare_with or {}).items():
         named[name] = ev.evaluate(p)
@@ -348,7 +351,7 @@ def write(out: dict[str, Any], folder) -> None:
     bp: PluginParams = out["best_params"]
     lines = ["# the optimum from replay-tune, Onset Std Dev at the target rate", "[base]"]
     for k, v in bp.to_dict().items():
-        if v is None or v == "":
+        if v is None or (v == "" and k != "notch_hz"):       # an empty notch list means "no notches", not "default"
             continue
         lines.append(f"{k} = {json.dumps(v)}")
     (folder / "best.toml").write_text("\n".join(lines) + "\n")
