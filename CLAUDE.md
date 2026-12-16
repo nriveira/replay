@@ -38,7 +38,13 @@ src/replay/
                    model: MACs, latency parts, and whether it runs on the PC, needs an FPGA, or is offline only
   filterstudy.py   one-at-a-time filter changes, each across thresholds, read at a fixed false-trigger rate,
                    with paired block-bootstrap intervals
-  cli.py           replay-init / -backtest / -sweep / -gaps / -export / -rerun / -compare / -versus / -designs / -filters
+  space.py         every parameter the plugin registers, with its role (tuned / threshold / channel / output ...),
+                   search grid and when it applies; tests/test_plugin_space.py parses the plugin and fails on a gap
+  tune.py          replay-tune: coordinate search over the plugin's own parameters at a fixed trigger rate, a
+                   categorical value judged with its dependent settings tuned, profile around the optimum,
+                   candidate movement gates on top, paired bootstrap against the start
+  _kernels.py      numba-compiled adaptive-baseline loops (optional extra "fast"), held equal to the Python loops
+  cli.py           replay-init / -backtest / -sweep / -gaps / -export / -rerun / -compare / -versus / -designs / -filters / -tune
 tools/plugin_harness.cpp   drives the plugin's own C++ detection code for the parity test
 configs/           sweep files (one per session / question)
 labels/            hand-verified label exports (committed: they are the ground truth)
@@ -63,6 +69,9 @@ uv run replay-export configs/u1_20261210_as_run.toml /path/to/export   # one str
 uv run replay-versus /path/to/export/<name>_export.toml --plugin <session folder> --rerun <rerun folder>
 uv run replay-designs configs/u1_20261210_designs.toml --no-plugin     # design grid with cost and platform
 uv run replay-filters configs/u1_20261210_designs.toml                 # what each filter parameter is worth
+uv sync --extra fast                                                   # numba: ~10x faster adaptive-baseline simulation
+uv run replay-tune configs/u1_20261210_tune.toml                       # best plugin settings at the [tune] rate
+uv run --with matplotlib --with pandas python tools/plot_tune.py figs results/<name>/tune/<stamp>
 ```
 
 ## Keeping the simulation faithful
@@ -74,7 +83,13 @@ against that plugin checkout: every onset must land on the same sample with the 
 loosen that test to make it pass; a mismatch is a bug on one side. Details the parity test pins down
 (do not "simplify" them away): float32 between stages, `ceil(float fs * ms / 1000)` sample counts,
 `(float)` casts of SD parameters, RMS windows restarting at every block, calibration ending on a block
-boundary, z in the log computed with the baseline as it stands after the block.
+boundary, z in the log computed with the baseline as it stands after the block, the baseline state in double
+(NumPy 2 keeps `np.float32 - float` in float32: cast the feature value before adapting).
+
+When the plugin gains a parameter, `tests/test_plugin_space.py` fails until it is added to `replay.space.SPACE`
+with a role (and, when it changes detections, to `PluginParams`, `plugin_sim.py` and a search grid). Mov. Detect
+ACC / EMG (`plugin_sim.legacy_movement`) lives in RippleDetector.cpp, outside the parity harness: keep it in step
+by reading `processMovement` / `evalMovement`.
 
 ## Data
 

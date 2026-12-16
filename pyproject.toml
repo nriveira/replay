@@ -11,6 +11,11 @@ dependencies = [
     "ephys-core",
 ]
 
+[project.optional-dependencies]
+# compiles the adaptive-baseline loops (replay._kernels): a parameter search on a 30 min recording
+# goes from about a minute per configuration to a few seconds
+fast = ["numba>=0.60"]
+
 [project.scripts]
 replay-backtest = "replay.cli:backtest_main"
 replay-sweep = "replay.cli:sweep_main"
@@ -22,6 +27,7 @@ replay-export = "replay.cli:export_main"
 replay-versus = "replay.cli:versus_main"
 replay-designs = "replay.cli:designs_main"
 replay-filters = "replay.cli:filters_main"
+replay-tune = "replay.cli:tune_main"
 
 [tool.uv.sources]
 ephys-core = { git = "https://github.com/nriveira/ephys-core" }
@@ -29,7 +35,7 @@ ephys-core = { git = "https://github.com/nriveira/ephys-core" }
 # ephys-core = { path = "../ephys-core", editable = true }
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "numba>=0.60"]
 
 [build-system]
 requires = ["hatchling>=1.24"]

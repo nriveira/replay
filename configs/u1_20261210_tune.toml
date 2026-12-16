@@ -1,0 +1,64 @@
+# Which Ripple Detector settings do best on the 2026-12-10 hand labels (replay-tune).
+# Input: the raw broadband channel (Record Node 110, before Bandpass Filter 132), so the in-plugin filter is
+# part of the search. Start: the detection settings the plugin ran with on 2026-12-10 (settings.xml: RMS,
+# 4 SD, Time Thresh. 1 ms, RMS Samples 64, adaptive baseline, tau 20 s), with the upstream 150-250 Hz
+# band-pass moved into the plugin (Band+Notch, order 2, no notches). Every configuration is read at the
+# plugin's own false-or-unreviewed trigger rate on that day, 51.8 / min; rerun with rate_per_min = 10 for
+# a stricter stimulation budget.
+
+name = "u1_20261210_tune"
+
+[recording]
+path = "U1/20261210RecordWVideo/2026-12-10_17-27-41/Record Node 110"
+stream = "BroadbandStream-A"
+acc_stream = "IMUStream-A"
+
+[labels]
+files = ["../labels/20261210_swr_v1_labels.csv"]
+extent_file = "../labels/20261210_swr_v1_extents.csv"
+exhaustive = false
+combine = "majority"
+
+[base]
+ripple_input = "A_CH6"
+mov_channels = "IMU_A_ACC_X,IMU_A_ACC_Y,IMU_A_ACC_Z"
+block_size = 20
+detect_method = "RMS"
+ripple_std = 4.0
+time_thresh = 1.0
+rms_samples = 64
+baseline = "Adaptive"
+adapt_tau = 20.0
+filter = "Band+Notch"
+filt_lo = 150.0
+filt_hi = 250.0
+filt_order = 2
+notch_hz = ""
+
+[scoring]
+pre_ms = 20
+post_ms = 0
+
+[tune]
+rate_per_min = 51.8
+scored_from_s = 120        # every configuration scored on the same span, after the longest calibration
+rounds = 3
+min_gain = 0.005           # recall a change must add to be kept
+block_s = 60
+# latency_max_ms = 15      # optional ceiling on the median onset-to-trigger latency
+# params = [...]           # default: every parameter replay.space marks "tuned"
+# candidate gates the plugin does not have (replay.movement), tried on top of the optimum
+gates = ["gyro:200:200", "gyro:200:120", "accsd:300:1.0", "acc:500:2.4"]
+
+[tune.compare.plugin_defaults]
+# the plugin's defaults for detection, with its band-pass on
+detect_method = "RMS"
+time_thresh = 10.0
+rms_samples = 128
+baseline = "Fixed"
+adapt_tau = 60.0
+notch_hz = "180, 240"
+
+[tune.compare.plugin_acc_veto]
+# as run, plus the plugin's accelerometer veto at its default
+mov_detect = "ACC m/s2"

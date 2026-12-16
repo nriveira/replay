@@ -40,9 +40,11 @@ from typing import Any
 import numpy as np
 from scipy.signal import butter, group_delay, iirnotch, lfilter, sosfilt, sosfilt_zi, tf2sos
 
+from . import _kernels
 from .params import CALIBRATION_GUARD_SECONDS, CALIBRATION_SECONDS, PluginParams
 
 f32 = np.float32
+USE_COMPILED = True     # the adaptive loops compiled with numba when it is installed (replay._kernels)
 
 # Olli Niemitalo's 90-degree phase-difference network, as in HilbertMethod.h (a^2 of each section)
 _ALLPASS = (
@@ -156,13 +158,13 @@ def rms_windows(x: np.ndarray, rms_samples: int, block: int) -> tuple[np.ndarray
     samples restarting at every block boundary (the last one of a block may be shorter)."""
     x = np.asarray(x, f32).astype(np.float64)
     w = max(1, min(rms_samples, block))
-    starts, ends = [], []
-    for b0 in range(0, x.size, block):
-        b1 = min(b0 + block, x.size)
-        s = np.arange(b0, b1, w)
-        starts.append(s)
-        ends.append(np.minimum(s + w, b1))
-    s, e = np.concatenate(starts), np.concatenate(ends)
+    n = x.size
+    b0 = np.arange(0, n, block)
+    s = (b0[:, None] + np.arange(0, block, w)[None, :]).ravel()
+    b1 = np.minimum(np.repeat(b0, -(-block // w)) + block, n)
+    keep = s < b1
+    s, b1 = s[keep], b1[keep]
+    e = np.minimum(s + w, b1)
     c = np.r_[0.0, np.cumsum(x * x)]
     return s, np.sqrt((c[e] - c[s]) / (e - s))
 
@@ -178,6 +180,79 @@ def acc_score(acc: np.ndarray, acc_fs: float, window_ms: float, scale: float = 1
     g = np.column_stack([sosfilt(sos, a[:, k], zi=zi * a[0, k])[0] for k in range(a.shape[1])])
     dyn = np.sqrt(np.sum((a - g) ** 2, axis=1))
     return smooth(dyn, max(1, _lround(window_ms / 1000.0 * acc_fs)))
+
+
+def legacy_movement(acc: np.ndarray, acc_t: np.ndarray, acc_fs: float, p: PluginParams, edges: np.ndarray, fs: float,
+                    t0: float, calib_blocks: int) -> tuple[np.ndarray, np.ndarray]:
+    """Mov. Detect ACC / EMG (RippleDetector::processMovement and evalMovement): per processing block,
+    the movement samples that arrived in it are cut into windows of min(RMS Samples, their number);
+    ACC takes the magnitude of all axes (gravity included, no scale), EMG the first channel. During
+    calibration the windows' RMS build the baseline; after it, time above mean + Mov. Std Dev SD for
+    more than Min Move Time blocks detection and time below it for more than Min Time Steady
+    re-enables it. Returns (blocked after each block, the last window's RMS in each block).
+
+    Not covered by the parity test (the harness drives DetectionMethods only); checked against the
+    plugin's code by reading, in ``tests/test_plugin_space.py``."""
+    a = np.asarray(acc, f32)
+    if a.ndim == 1:
+        a = a[:, None]
+    if p.mov_detect == "ACC":
+        m = np.sqrt(np.sum(a.astype(f32) * a.astype(f32), axis=1, dtype=f32)).astype(np.float64)
+    else:
+        m = a[:, 0].astype(np.float64)
+    nb = edges.size - 1
+    block_end_t = t0 + (edges[1:] - 1) / fs
+    arrived = np.searchsorted(acc_t, block_end_t, "right")       # movement samples arrived by each block's end
+    to_this = fs / acc_fs
+    min_above = int(math.ceil(fs * int(p.min_time_mov) / 1000))
+    min_below = int(math.ceil(fs * int(p.min_time_st) / 1000))
+    calib: list[float] = []
+    last_rms = np.full(nb, np.nan)
+    thr = math.nan
+    up = down = 0
+    flag_up = flag_down = False
+    enabled = True
+    state = np.zeros(nb, np.int8)          # 0: no movement samples in the block, 1: enabled after it, 2: blocked
+    firsts = np.r_[0, arrived[:-1]]
+    for b in np.flatnonzero(arrived > firsts):
+        b = int(b)
+        prev, k1 = int(firsts[b]), int(arrived[b])
+        cnt = k1 - prev
+        w = max(1, min(p.rms_samples, cnt))
+        for s0 in range(prev, k1, w):
+            s1 = min(s0 + w, k1)
+            seg = m[s0:s1]
+            rms = math.sqrt(float(np.sum(seg * seg)) / (s1 - s0))
+            last_rms[b] = rms
+            if b < calib_blocks:
+                calib.append(rms)
+                continue
+            if thr != thr:
+                base = Baseline.of(np.array(calib))
+                thr = base.mean + float(f32(p.mov_std)) * base.sd
+            samples = max(1, _lround((s1 - s0) * to_this))
+            if rms > thr:
+                up += samples
+                flag_down = False
+            else:
+                down += samples
+                flag_up = False
+                up = 0
+            if up > min_above:
+                flag_up = True
+                down = 0
+            if down > min_below:
+                flag_down = True
+            if enabled and flag_up:
+                enabled = False
+            if not enabled and flag_down:
+                enabled = True
+        state[b] = 1 if enabled else 2
+    # the state holds through blocks in which no movement sample arrived
+    idx = np.where(state > 0, np.arange(nb), -1)
+    np.maximum.accumulate(idx, out=idx)
+    blocked = np.where(idx >= 0, state[np.maximum(idx, 0)] == 2, False)
+    return blocked, last_rms
 
 
 # ---------------------------------------------------------------------------------------- baseline
@@ -199,7 +274,9 @@ class Baseline:
         return math.sqrt(self.var)
 
     def adapt(self, value: float, alpha: float) -> None:
-        d = value - self.mean
+        # double, as BaselineStats: a float32 feature value would otherwise turn the state into
+        # float32 (NumPy 2 keeps np.float32 - float in float32)
+        d = float(value) - self.mean
         self.mean += alpha * d
         self.var = max(0.0, self.var + alpha * (d * d - self.var))
 
@@ -244,6 +321,15 @@ def _sample_events(feat: np.ndarray, start: int, base: Baseline, onset_sd: float
             i = e + 1
         return out
     # adaptive: sequential
+    if USE_COMPILED and _kernels.AVAILABLE:
+        ok = adapt_ok if adapt_ok is not None else np.zeros(1, bool)
+        ev, hm, hs, base.mean, base.var = _kernels.sample_events_adaptive(
+            feat, int(start), float(base.mean), float(base.var), float(onset_sd), float(off_sd), int(min_dur),
+            int(max_dur), int(refr), float(alpha), ok, adapt_ok is not None)
+        base.mean, base.var = float(base.mean), float(base.var)
+        if history is not None:
+            history["mean"], history["sd"] = hm, hs
+        return [(int(a), int(b), int(c)) for a, b, c in ev]
     cnt, active, refr_until, p0, k0 = 0, False, -1, 0, 0
     hm = np.full(n, base.mean)
     hs = np.full(n, base.sd)
@@ -278,6 +364,14 @@ def _rms_events(starts: np.ndarray, rms: np.ndarray, w_end: np.ndarray, first_wi
                 ) -> tuple[list[int], np.ndarray]:
     """RmsWindowMethod::process from window ``first_window`` on: onset window indices, and the
     per-window threshold (for the noise channel's 'in an event' test)."""
+    if USE_COMPILED and _kernels.AVAILABLE:
+        ok = adapt_ok if adapt_ok is not None else np.zeros(1, bool)
+        on, thr, hm, hs, m_, v_ = _kernels.rms_events(
+            np.asarray(starts, np.int64), np.asarray(rms, np.float64), np.asarray(w_end, np.int64), int(first_window),
+            float(base.mean), float(base.var), float(onset_sd), int(min_dur), int(refr),
+            np.asarray(alpha_per_window, np.float64), ok, adapt_ok is not None)
+        base.mean, base.var = float(m_), float(v_)
+        return [int(w) for w in on], thr, hm, hs
     onsets: list[int] = []
     thr = np.full(rms.size, np.nan)
     hm = np.full(rms.size, base.mean)
@@ -353,7 +447,7 @@ def _blocks(n: int, block: int) -> np.ndarray:
 def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndarray | None = None,
              acc: np.ndarray | None = None, acc_fs: float | None = None, acc_t: np.ndarray | None = None,
              t0: float = 0.0, baseline: tuple[float, float] | None = None,
-             noise_baseline: tuple[float, float] | None = None) -> SimResult:
+             noise_baseline: tuple[float, float] | None = None, cache: dict | None = None) -> SimResult:
     """Run the plugin on ``signal`` (the Ripple Input channel at the detection rate ``fs``, µV).
 
     ``baseline`` (mean, SD of the feature): the plugin had already calibrated before ``signal`` starts
@@ -366,7 +460,11 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
     ``noise``: the Noise Input channel, same samples. ``acc``: (m, k) accelerometer axes in the
     plugin's input units (``acc_scale`` converts), sampled at ``acc_fs`` with times ``acc_t`` on the
     same clock as ``t0 + i / fs`` (default: starting together). Acquisition (and calibration) starts
-    at sample 0."""
+    at sample 0.
+
+    ``cache``: a dict kept between calls on the same ``signal`` / ``noise`` (a parameter search): the
+    filtered channels and the method's feature are reused when the parameters they depend on are
+    unchanged. The results are identical with or without it."""
     p = params
     x = np.asarray(signal, f32)
     n = x.size
@@ -383,9 +481,31 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
 
     # 1-2. subtract, filter
     sos = filter_sos(p, fs)
-    sig = (x - use_noise).astype(f32) if (use_noise is not None and p.noise_subtracts) else x
-    sig = apply_filter(sig, sos)
-    nsig = apply_filter(use_noise, sos) if (use_noise is not None and p.noise_vetoes) else None
+    fkey = ("filter", p.filter, p.filt_lo, p.filt_hi, p.filt_order, p.notch_hz,
+            use_noise is not None and p.noise_subtracts, use_noise is not None and p.noise_vetoes)
+    if cache is not None and fkey in cache:
+        sig, nsig = cache[fkey]
+    else:
+        sig = (x - use_noise).astype(f32) if (use_noise is not None and p.noise_subtracts) else x
+        sig = apply_filter(sig, sos)
+        nsig = apply_filter(use_noise, sos) if (use_noise is not None and p.noise_vetoes) else None
+        if cache is not None:
+            for k in [k for k in cache if k[0] == "filter"]:
+                for k2 in [k2 for k2 in cache if k2[0] == "feature" and k2[1] == k]:
+                    del cache[k2]
+                del cache[k]
+            cache[fkey] = (sig, nsig)
+
+    def cached(key, make):
+        if cache is None:
+            return make()
+        k = ("feature", fkey, key)
+        if k not in cache:
+            # one feature (and its noise twin) at a time: each is a whole recording
+            for old in [o for o in cache if o[0] == "feature" and o[2][1:] != key[1:]]:
+                del cache[old]
+            cache[k] = make()
+        return cache[k]
 
     edges = _blocks(n, p.block_size)
     nb = edges.size - 1
@@ -431,6 +551,11 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
     if baseline is not None:
         calib_blocks = 0                 # calibrated before this recording began
     calib_end = int(edges[calib_blocks])
+    if p.legacy_movement and acc is not None:
+        if acc_fs is None:
+            raise ValueError("acc_fs is required with acc")
+        at = np.asarray(acc_t, float) if acc_t is not None else t0 + np.arange(len(acc)) / acc_fs
+        blocked, acc_at_block = legacy_movement(acc, at, acc_fs, p, edges, fs, t0, calib_blocks)
     sample_block = np.repeat(np.arange(nb), np.diff(edges))
     adapt_ok_samples = include_block[sample_block] if gated else None   # immobile blocks also gate adaptation
     if gated:
@@ -458,7 +583,7 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
 
     if p.detect_method == "RMS":
         rs = max(1, p.rms_samples)
-        starts, rms = rms_windows(sig, rs, p.block_size)
+        starts, rms = cached(("rms", rs, p.block_size), lambda: rms_windows(sig, rs, p.block_size))
         blk_end = edges[np.searchsorted(edges, starts, "right")]
         w_end = np.minimum(starts + max(1, min(rs, p.block_size)), blk_end)
         in_calib = starts < calib_end
@@ -474,7 +599,7 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
         onsets, _, bm, bs = _rms_events(starts, rms, w_end, first_w, base, onset_sd, min_dur, refr, alpha, adapt_w)
         noisy_w = None
         if nsig is not None:
-            ns, nr = rms_windows(nsig, rs, p.block_size)
+            ns, nr = cached(("nrms", rs, p.block_size), lambda: rms_windows(nsig, rs, p.block_size))
             nbase = Baseline.of(nr[inc]) if baseline is None else _forced(noise_baseline)
             nsd = noise_sd if noise_sd > 0 else onset_sd
             _, nthr, nbm, nbs = _rms_events(ns, nr, w_end, first_w, nbase, nsd, 0, 0, alpha, adapt_w)
@@ -491,14 +616,15 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
                 nbk = (nbm[nw], nbs[nw]) if nw < rms.size else noise_base
             rec = _decision(s, b, edges, feature, bk, nfeat if nsig is not None else None, nbk,
                             noisy=bool(noisy_w[w]) if noisy_w is not None else False, blocked=bool(blocked[b]),
-                            acc=acc_at_block[b] if p.acc_veto else math.nan, fs=fs, t0=t0)
+                            acc=acc_at_block[b] if (p.acc_veto or p.legacy_movement) else math.nan, fs=fs, t0=t0)
             rec["end_sample"] = int(w_end[w])
             rec["decided_sample"] = int(min(s + max(1, min(rs, p.block_size)), edges[b + 1]))
             decisions.append(rec)
         delays = {"filter": filter_delay_ms(sos, _centre(p), fs), "rms_window": 1000.0 * min(rs, p.block_size) / fs}
     else:
         L = max(1, _ms_to_samples(fs32, float(f32(p.smooth_ms))))
-        feat = smooth(raw_feature(sig, p.detect_method, fs32, p.hilbert_ms), L)
+        feat = cached(("feat", p.detect_method, L, p.hilbert_ms),
+                      lambda: smooth(raw_feature(sig, p.detect_method, fs32, p.hilbert_ms), L))
         inc_s = include_block[sample_block][:calib_end]
         base = Baseline.of(feat[:calib_end][inc_s]) if baseline is None else _forced(baseline)
         alpha = 1.0 / (p.adapt_tau * float(fs32)) if adaptive else 0.0
@@ -509,7 +635,8 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
         noisy = None
         nfeat = None
         if nsig is not None:
-            nfeat = smooth(raw_feature(nsig, p.detect_method, fs32, p.hilbert_ms), L)
+            nfeat = cached(("nfeat", p.detect_method, L, p.hilbert_ms),
+                           lambda: smooth(raw_feature(nsig, p.detect_method, fs32, p.hilbert_ms), L))
             nbase = Baseline.of(nfeat[:calib_end][inc_s]) if baseline is None else _forced(noise_baseline)
             noise_base = (nbase.mean, nbase.sd)
             n_on = noise_sd if noise_sd > 0 else onset_sd
@@ -532,7 +659,7 @@ def simulate(signal: np.ndarray, fs: float, params: PluginParams, noise: np.ndar
                 nbk = (nhist["mean"][be], nhist["sd"][be]) if nhist and be < n else noise_base
             rec = _decision(k, b, edges, feature, bk, nfeat.astype(f32) if nfeat is not None else None, nbk,
                             noisy=bool(noisy[k]) if noisy is not None else False, blocked=bool(blocked[b]),
-                            acc=acc_at_block[b] if p.acc_veto else math.nan, fs=fs, t0=t0)
+                            acc=acc_at_block[b] if (p.acc_veto or p.legacy_movement) else math.nan, fs=fs, t0=t0)
             rec["end_sample"] = int(e)
             rec["decided_sample"] = int(k)
             decisions.append(rec)

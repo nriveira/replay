@@ -129,4 +129,16 @@ class Inputs:
         # GLANCE recordings skip sample numbers now and then (19 times, 0.37 s in all, on 2026-12-10); keep
         # the true times so decisions land on the labels' clock, else drop the array
         regular = t.size < 2 or abs((t[-1] - t[0]) * float(ts.fs) - (t.size - 1)) < 0.5
-        return cls(sig, float(ts.fs), float(t[0]), noise, acc, acc_fs, acc_t, extra, str(path), None if regular else t)
+        imu = imu_t = imu_fs = None
+        if acc_stream:
+            # the headstage IMU's accelerometer and gyroscope, for candidate movement gates (replay.movement)
+            src = load(path, stream=acc_stream)
+            pick = {k: [next((c for c in src.names if c.upper().endswith(f"{k}_{ax}")), None) for ax in "XYZ"]
+                    for k in ("ACC", "GYR")}
+            if all(all(v) for v in pick.values()):
+                m = (src.t >= ts.t[lo]) & (src.t <= ts.t[hi - 1])
+                imu = {name: np.column_stack([np.asarray(src.channel(c))[m] for c in pick[k]]).astype(np.float64)
+                       for name, k in (("acc", "ACC"), ("gyro", "GYR"))}
+                imu_t, imu_fs = np.asarray(src.t[m], float), float(src.fs)
+        return cls(sig, float(ts.fs), float(t[0]), noise, acc, acc_fs, acc_t, extra, str(path), None if regular else t,
+                   imu=imu, imu_t=imu_t, imu_fs=imu_fs)

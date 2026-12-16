@@ -101,7 +101,7 @@ def test_onsets_match_plugin(harness, tmp_path, case, noise_mode):
     want = [(int(r["sample"]), r["fired"] == "1") for r in ref]
     assert got == want
     assert sim.calib_end == int(ref[0]["calib_end"])
-    np.testing.assert_allclose([d["ripple_z"] for d in sim.decisions], [float(r["ripple_z"]) for r in ref], rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose([d["ripple_z"] for d in sim.decisions], [float(r["ripple_z"]) for r in ref], rtol=1e-6, atol=1e-6)
 
 
 def test_acc_score_matches_plugin(harness, tmp_path):
