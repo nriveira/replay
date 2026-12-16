@@ -80,6 +80,9 @@ class Sweep:
                                      t_range=tuple(r["t_range"]) if "t_range" in r else None)
 
 
+_INPUT_KEYS = ("ripple_input", "noise_channel", "mov_channels", "mov_detect")
+
+
 def _clean(v: Any) -> Any:
     return "" if v is None or (isinstance(v, float) and math.isnan(v)) else v
 
@@ -88,7 +91,17 @@ def run_sweep(sweep: Sweep, out_root: str | Path = "results", inputs: Inputs | N
               labels: LabelSet | None = None) -> Path:
     grid = sweep.grid()
     labels = labels or sweep.label_set()
-    inputs = inputs or sweep.inputs(grid[0])
+    # channel parameters choose which data are loaded: reload inputs whenever they differ (cached per channel set)
+    given, cache = inputs, {}
+
+    def inputs_for(p: PluginParams) -> Inputs:
+        if given is not None:
+            return given
+        key = tuple(str(getattr(p, k, None)) for k in _INPUT_KEYS)
+        if key not in cache:
+            cache[key] = sweep.inputs(p)
+        return cache[key]
+    inputs = inputs_for(grid[0])
     pre = float(sweep.scoring.get("pre_ms", 20.0))
     post = float(sweep.scoring.get("post_ms", 0.0))
     out = Path(out_root) / sweep.name / dt.datetime.now().strftime("%Y-%m-%d_%H%M%S")
@@ -96,7 +109,7 @@ def run_sweep(sweep: Sweep, out_root: str | Path = "results", inputs: Inputs | N
     # simulate every point first, then score all of them from the latest calibration end
     sims = []
     for p in grid:
-        sim = simulate_with(inputs, p)
+        sim = simulate_with(inputs_for(p), p)
         sim.feature = sim.feature[:0]          # keep the decisions, drop the per-sample trace
         sims.append(sim)
     start = max(s.scored_span_s[0] for s in sims)

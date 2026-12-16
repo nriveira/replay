@@ -162,3 +162,20 @@ def test_write_rows_takes_every_column(tmp_path):
     from replay.cli import _write_rows
     _write_rows([{"change": "(baseline)", "objective": 0.1}, {"change": "x", "objective": 0.2, "d_tp": 1}], tmp_path / "r.csv")
     assert (tmp_path / "r.csv").read_text().splitlines()[0] == "change,objective,d_tp"
+
+
+def test_sweep_reloads_inputs_per_channel(synth, tmp_path, monkeypatch):
+    # sweeping ripple_input must load each channel, not reuse the first grid point's data
+    inputs, labels = synth
+    loaded = []
+
+    def fake_inputs(self, p):
+        loaded.append(p.ripple_input)
+        return inputs
+    monkeypatch.setattr(Sweep, "inputs", fake_inputs)
+    cfg = tmp_path / "s.toml"
+    cfg.write_text('name = "synth"\n[recording]\npath = "unused"\n[labels]\nfiles = []\n'
+                   '[base]\ndetect_method = "Hilbert"\nfilter = "Band+Notch"\nsmooth_ms = 4\n'
+                   '[sweep]\nripple_std = [3.5, 4.5]\nripple_input = ["A", "B"]\n')
+    run_sweep(Sweep.load(cfg), tmp_path / "results", labels=labels)
+    assert sorted(loaded) == ["A", "B"]
