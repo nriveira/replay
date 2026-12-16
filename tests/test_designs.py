@@ -72,3 +72,36 @@ def test_cost_and_platform():
     assert wav["macs_per_s"] > b.pc_macs_per_s and wav["platform"] in ("fpga", "offline")
     iir = cost(Design(filter="iir:butter:2", feature="rms:2", hop=1024), fs, b)
     assert iir["macs_per_sample"] < 20 and iir["latency_model_ms"] > iir["delay_decision_wait_ms"] > 0
+
+
+@pytest.mark.parametrize("decim", ["cic:4:2", "cic:12:4"])
+@pytest.mark.parametrize("feat", ["rms:2", "plugin:Hilbert", "plugin:Envelope", "hilbert:31"])
+@pytest.mark.parametrize("filt", ["iir:butter:2", "fir:51"])
+def test_cic_front_end_is_causal(decim, feat, filt):
+    fs = 30000.0
+    x = np.zeros(60000)
+    x[30000] = 1000.0
+    d = Design(decim=decim, filter=filt, feature=feat, smooth_ms=2)
+    f = feature(x, d, fs).astype(float)
+    k = 30000 // d.R                                # first decimated output that has seen the impulse
+    assert f.size == x.size // d.R
+    assert np.max(np.abs(f[:k])) <= 1e-9 * np.max(np.abs(f)) and np.any(f[k:] != 0)
+
+
+def test_cic_gain_delay_and_cost():
+    from replay.designs import cic
+    x = np.ones(1200)
+    assert np.allclose(cic(x, 12, 4)[10:], 1.0)                      # unit DC gain
+    fs = 30000.0
+    c = cost(Design(decim="cic:12:4", filter="iir:butter:2", feature="rms:2", hop=20), fs)
+    plain = cost(Design(filter="iir:butter:2", feature="rms:2", hop=20), fs)
+    assert c["delay_decimation_ms"] == pytest.approx(1000 * 4 * 11 / 2 / fs)
+    assert c["macs_per_sample"] < plain["macs_per_sample"] / 6 and c["adds_per_sample"] > 4
+
+
+def test_decimated_detection_finds_ripples_on_the_input_clock(synth):
+    inputs, labels = synth
+    rows = run_designs(inputs, [Design(decim="cic:2:3", filter="iir:butter:2", feature="rms:2", onset_sd=3, hop=1)], labels)
+    assert rows[0]["recall"] > 0.5
+    dec = detect(inputs.signal, Design(decim="cic:2:3", onset_sd=3), inputs.fs)["decisions"]
+    assert all((r["sample_number"] + 1) % 2 == 0 for r in dec)

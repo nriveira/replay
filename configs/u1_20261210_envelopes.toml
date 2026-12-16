@@ -1,0 +1,60 @@
+# RMS vs Hilbert envelope, and a CIC decimation front end, on the 2026-12-10 hand labels (replay-filters).
+# Reference: the filter and feature the plugin ran with on 2026-12-10 (Open Ephys Bandpass Filter = Butterworth 2,
+# 150-250 Hz; RMS over 64 samples; 20-sample GUI blocks). Each variant changes the named fields only; all are read
+# at the plugin's own false-or-unreviewed trigger rate (51.8 / min) with block-bootstrap intervals.
+# CIC 12x4: 4-stage CIC decimating 30 kHz -> 2.5 kHz (multiplier-free), then the band-pass and envelope at 2.5 kHz,
+# where a FIR band-pass of ~100 taps becomes a real 150-250 Hz filter.
+
+name = "u1_20261210_envelopes"
+
+[recording]
+path = "U1/20261210RecordWVideo/2026-12-10_17-27-41/Record Node 110"
+stream = "BroadbandStream-A"
+
+[labels]
+files = ["../labels/20261210_swr_v1_labels.csv"]
+extent_file = "../labels/20261210_swr_v1_extents.csv"
+exhaustive = false
+combine = "majority"
+
+[base]
+ripple_input = "A_CH6"
+block_size = 20
+
+[scoring]
+pre_ms = 20
+post_ms = 0
+
+[filters]
+thresholds = [1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0]
+rate_per_min = 51.8
+block_s = 60
+interactions = []
+
+[filters.reference]
+filter = "iir:butter:2"
+band = [150, 250]
+feature = "rms:2.133"
+smooth_ms = 0
+offset_sd = 2
+min_ms = 1
+refr_ms = 140
+hop = 20
+calib_s = 20
+
+[filters.oat]
+variant = [
+  { name = "RMS 4 ms", feature = "rms:4" },
+  { name = "Hilbert (plugin all-pass), smooth 4 ms", feature = "plugin:Hilbert", smooth_ms = 4 },
+  { name = "Hilbert (plugin all-pass), no smoothing", feature = "plugin:Hilbert", smooth_ms = 0 },
+  { name = "Hilbert (FIR 201 taps), smooth 4 ms", feature = "hilbert:201", smooth_ms = 4 },
+  { name = "Rectified envelope (plugin), smooth 4 ms", feature = "plugin:Envelope", smooth_ms = 4 },
+  { name = "CIC 12x4 -> Butter 2 -> RMS", decim = "cic:12:4" },
+  { name = "CIC 12x4 -> Butter 2 -> Hilbert, smooth 4", decim = "cic:12:4", feature = "plugin:Hilbert", smooth_ms = 4 },
+  { name = "CIC 12x4 -> FIR 101 -> RMS", decim = "cic:12:4", filter = "fir:101" },
+  { name = "CIC 12x4 -> FIR 101 -> Hilbert, smooth 4", decim = "cic:12:4", filter = "fir:101", feature = "plugin:Hilbert", smooth_ms = 4 },
+  { name = "CIC 12x4 -> FIR 61 -> RMS", decim = "cic:12:4", filter = "fir:61" },
+  { name = "CIC 12x2 -> Butter 2 -> RMS", decim = "cic:12:2" },
+  { name = "CIC 6x4 -> Butter 2 -> RMS", decim = "cic:6:4" },
+  { name = "CIC 24x4 -> Butter 2 -> RMS", decim = "cic:24:4" },
+]

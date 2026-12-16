@@ -38,6 +38,8 @@ from .scoring import score
 def settings(base: Design, oat: dict[str, list[Any]], interactions: list[list[str]] = ()) -> list[tuple[str, Design]]:
     """(change, design) for the reference, every one-at-a-time change, and the interaction grids."""
     def apply(d: Design, k: str, v: Any) -> Design:
+        if k == "variant":                         # several fields at once, e.g. {feature = "plugin:Hilbert", smooth_ms = 4}
+            return d.with_(**{a: b for a, b in v.items() if a != "name"})
         if k == "lo":
             return d.with_(band=(float(v), d.band[1]))
         if k == "hi":
@@ -51,7 +53,7 @@ def settings(base: Design, oat: dict[str, list[Any]], interactions: list[list[st
             d = apply(base, k, v)
             if d not in seen:
                 seen.add(d)
-                out.append((f"{k}={v}", d))
+                out.append((_name(k, v), d))
     for pair in interactions:
         for vals in itertools.product(*(oat[k] for k in pair)):
             d = base
@@ -59,8 +61,14 @@ def settings(base: Design, oat: dict[str, list[Any]], interactions: list[list[st
                 d = apply(d, k, v)
             if d not in seen:
                 seen.add(d)
-                out.append((" & ".join(f"{k}={v}" for k, v in zip(pair, vals)), d))
+                out.append((" & ".join(_name(k, v) for k, v in zip(pair, vals)), d))
     return out
+
+
+def _name(k: str, v: Any) -> str:
+    if isinstance(v, dict):
+        return v.get("name") or ", ".join(f"{a}={b}" for a, b in v.items())
+    return f"{k}={v}"
 
 
 def _block_counts(dec: list[dict[str, Any]], lab: LabelSet, t0: float, block_s: float, nb: int) -> np.ndarray:

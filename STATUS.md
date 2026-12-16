@@ -1,6 +1,6 @@
 # STATUS — replay
 
-Updated: 2026-12-15
+Updated: 2026-12-16
 
 ## State
 
@@ -35,7 +35,15 @@ nothing beats that reference: recall 0.35 there; the best changes (low edge 140 
 order 6: -0.17, +11 ms); FIR filters of 51-301 taps lose 0.10-0.27 of recall, because at 30 kHz a 100-tap FIR
 cannot make a 150-250 Hz band (a usable one needs ~1 000+ taps, ~17 ms of delay, or decimation first).
 Also, F1 on reviewed events alone is not a usable objective with candidate-review labels: unreviewed
-triggers cost it nothing, so it always prefers the lowest threshold. 86 tests pass on synthetic data.
+triggers cost it nothing, so it always prefers the lowest threshold.
+
+RMS vs Hilbert and a CIC front end (`configs/u1_20261210_envelopes.toml`, same rate and intervals): at 30 kHz
+the envelope barely matters (RMS 4 ms +0.5, plugin all-pass Hilbert -0.1 / +0.6 with / without 4 ms
+smoothing, rectified +1.1 points of recall, all inside their intervals, latency within 1 ms). A 4-stage CIC
+decimating to 2.5 kHz before the same Butterworth and RMS gains +3.7 points [+2.3, +5.4] for +0.4 ms at a
+twelfth of the multiplies, but only near this trigger rate (the curves cross above ~70 / min). A FIR
+band-pass after the CIC (61-101 taps at 2.5 kHz) loses 15-24 points: its 12-20 ms of delay puts triggers
+after the ripple. 86 tests pass on synthetic data.
 
 ## Blockers
 

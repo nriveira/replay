@@ -53,9 +53,14 @@ class Design:
     refr_ms: float = 140.0
     hop: int = 1
     calib_s: float = 20.0
+    decim: str = ""                       # "" | cic:<R>:<N>: CIC decimator (N stages, by R) before the filter
+
+    @property
+    def R(self) -> int:
+        return int(self.decim.split(":")[1]) if self.decim else 1
 
     def label(self) -> str:
-        return self.name or (f"{self.filter} {self.band[0]:g}-{self.band[1]:g} | {self.feature} | sm {self.smooth_ms:g} | "
+        return self.name or ((f"{self.decim} -> " if self.decim else "") + f"{self.filter} {self.band[0]:g}-{self.band[1]:g} | {self.feature} | sm {self.smooth_ms:g} | "
                              f"{self.onset_sd:g}/{self.offset_sd:g} SD | {self.min_ms:g} ms | hop {self.hop}")
 
     def with_(self, **kw: Any) -> "Design":
@@ -174,6 +179,9 @@ def feature_stage(y: np.ndarray, x: np.ndarray, d: Design, fs: float) -> np.ndar
             sh = (Lmax - k.size) // 2                   # align every kernel to the longest one's delay
             p[sh:] += np.abs(c[: c.size - sh]) ** 2
         return np.sqrt(p / len(bank))
+    if name == "plugin":
+        from .plugin_sim import raw_feature
+        return raw_feature(y, arg[0], f32(fs), 0.0)      # the plugin's own Envelope / TKEO / Hilbert (all-pass)
     if name == "bandratio":
         w = _ms(fs, float(arg[0]) if arg else 10.0)
         k = np.ones(w) / w
@@ -181,8 +189,24 @@ def feature_stage(y: np.ndarray, x: np.ndarray, d: Design, fs: float) -> np.ndar
     raise ValueError(f"unknown feature {d.feature!r}")
 
 
+def cic(x: np.ndarray, R: int, N: int) -> np.ndarray:
+    """CIC decimator: N cascaded length-R moving sums (integrator-comb pairs, differential delay 1), then
+    every R-th output, aligned to the last input sample it has seen (output k <- input (k+1) R - 1), gain
+    normalised to 1. Multiplier-free in hardware: N adds at the input rate and N at the output rate."""
+    y = np.asarray(x, float)
+    for _ in range(N):
+        c = np.r_[0.0, np.cumsum(y)]
+        y = (c[1:] - c[np.maximum(np.arange(1, y.size + 1) - R, 0)]) / R
+    return y[R - 1::R]
+
+
 def feature(x: np.ndarray, d: Design, fs: float) -> np.ndarray:
-    y = apply_filter(np.asarray(x, float), d, fs)
+    """The feature trace; at fs / R when the design decimates."""
+    x = np.asarray(x, float)
+    if d.decim:
+        _, R, N = d.decim.split(":")
+        x, fs = cic(x, int(R), int(N)), fs / int(R)
+    y = apply_filter(x, d, fs)
     f = feature_stage(y, x, d, fs)
     if d.smooth_ms > 0:
         f = _fir(f, np.ones(_ms(fs, d.smooth_ms)) / _ms(fs, d.smooth_ms))
@@ -195,9 +219,12 @@ def detect(x: np.ndarray, d: Design, fs: float, t0: float = 0.0, feat: np.ndarra
     trailing samples, as online); nothing is detected before calibration ends. An onset (``min_ms``
     above ``onset_sd``) is acted on at the end of its hop (``hop`` > 1: block processing). Returns decisions shaped like ``plugin_sim`` rows."""
     f = feature(x, d, fs) if feat is None else feat
+    R = d.R
+    n_in = len(x)
+    fs = fs / R                                         # the feature's rate
     n = f.size
     cal = min(n, int(round(d.calib_s * fs)))
-    if d.hop > 1:
+    if d.hop > 1 and R == 1:
         cal = min(n, int(math.ceil(cal / d.hop) * d.hop))
     mu, sd = float(np.mean(f[:cal])), float(np.std(f[:cal], ddof=1)) if cal > 1 else 1.0
     z = (f - mu) / sd if sd > 0 else np.zeros(n)
@@ -220,12 +247,13 @@ def detect(x: np.ndarray, d: Design, fs: float, t0: float = 0.0, feat: np.ndarra
             continue
         j = int(np.searchsorted(below_off, k))
         end = int(below_off[j]) if j < below_off.size else n
-        dec = int(min(n - 1, (k // d.hop + 1) * d.hop - 1)) if d.hop > 1 else int(k)
-        decisions.append({"sample_number": int(k), "decided_sample": dec, "time_s": t0 + dec / fs,
-                          "onset_time_s": t0 + k / fs, "decision": "fired", "veto": "", "ripple_z": float(z[k]),
-                          "end_sample": end, "stim_sent": 1})
+        k_in = (int(k) + 1) * R - 1                     # the input sample at which the decimated value exists
+        dec = int(min(n_in - 1, (k_in // d.hop + 1) * d.hop - 1)) if d.hop > 1 else k_in
+        decisions.append({"sample_number": k_in, "decided_sample": dec, "time_s": t0 + dec / (fs * R),
+                          "onset_time_s": t0 + k_in / (fs * R), "decision": "fired", "veto": "", "ripple_z": float(z[k]),
+                          "end_sample": min(n_in, (end + 1) * R - 1), "stim_sent": 1})
         free_from = end + refr
-    return {"decisions": decisions, "calib_end": cal, "baseline": (mu, sd), "feature": f}
+    return {"decisions": decisions, "calib_end": min(n_in - 1, cal * R), "baseline": (mu, sd), "feature": f}
 
 
 # ---------------------------------------------------------------------------------------- cost
@@ -243,6 +271,8 @@ def group_delay_ms(kind: str, coef: Any, f0: float, fs: float) -> float:
 
 
 def cost(d: Design, fs: float, budget: Budget = Budget()) -> dict[str, Any]:
+    fs_in, R = fs, d.R
+    fs = fs / R                                        # filter and feature run at the decimated rate
     kind, coef = filter_stage(d, fs)
     f0 = math.sqrt(d.band[0] * d.band[1])
     macs = {"none": 0.0, "sos": 5.0 * (len(coef) if kind == "sos" else 0), "fir": 0.0}[kind]
@@ -266,22 +296,38 @@ def cost(d: Design, fs: float, budget: Budget = Budget()) -> dict[str, Any]:
         bank = morlet_bank(d, fs, float(arg[0]) if arg else 5.0)
         macs += sum(2 * k.size for k in bank) + 3 * len(bank)
         feat_delay = 1000.0 * (max(k.size for k in bank) - 1) / 2 / fs
+    elif name == "plugin":
+        macs += {"Envelope": 1, "TKEO": 3, "Hilbert": 14}.get(arg[0], 0)     # all-pass Hilbert: 6 second-order sections
+        if arg[0] == "Hilbert":
+            from .params import PluginParams
+            from .plugin_sim import hilbert_delay_ms
+            feat_delay = hilbert_delay_ms(PluginParams(), fs, f0)
+        elif arg[0] == "TKEO":
+            feat_delay = 1000.0 / fs
     elif name == "bandratio":
         macs += 6
         feat_delay = 1000.0 * (_ms(fs, float(arg[0]) if arg else 10.0) - 1) / 2 / fs
     if d.smooth_ms > 0:
         macs += 2
-    rate = macs * fs
-    parts = {"filter": group_delay_ms(kind, coef, f0, fs), "feature": feat_delay,
+    macs = macs / R                                     # per input sample
+    adds = 0.0
+    cic_delay = 0.0
+    if R > 1:
+        N = int(d.decim.split(":")[2])
+        adds = N + N / R
+        cic_delay = 1000.0 * N * (R - 1) / 2 / fs_in
+    rate = macs * fs_in
+    fs_for_wait = fs_in
+    parts = {"decimation": cic_delay, "filter": group_delay_ms(kind, coef, f0, fs), "feature": feat_delay,
              "smoothing": 1000.0 * (_ms(fs, d.smooth_ms) - 1) / 2 / fs if d.smooth_ms > 0 else 0.0,
-             "min_duration": 1000.0 * _ms(fs, d.min_ms) / fs, "decision_wait": 1000.0 * (d.hop - 1) / 2 / fs}
+             "min_duration": 1000.0 * _ms(fs, d.min_ms) / fs, "decision_wait": 1000.0 * (d.hop - 1) / 2 / fs_for_wait}
     if d.hop >= budget.pc_min_hop and rate <= budget.pc_macs_per_s:
         platform = "pc"
     elif rate <= budget.fpga_dsp * budget.fpga_clock_hz:
         platform = "fpga"
     else:
         platform = "offline"
-    return {"macs_per_sample": macs, "macs_per_s": rate, "platform": platform,
+    return {"macs_per_sample": macs, "adds_per_sample": adds, "macs_per_s": rate, "platform": platform,
             "latency_model_ms": sum(parts.values()), **{f"delay_{k}_ms": v for k, v in parts.items()}}
 
 
