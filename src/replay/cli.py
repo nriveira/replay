@@ -428,3 +428,42 @@ def sessions_main(argv: list[str] | None = None) -> None:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+
+
+def tune_main(argv: list[str] | None = None) -> None:
+    """Search the plugin's own parameters ([tune] of the sweep file) for the best configuration at a
+    target trigger rate, profile every parameter around it, and compare it with the start, named
+    configurations and candidate movement gates."""
+    import datetime as dt
+    import tomllib
+
+    from .sweep import Sweep
+    from .tune import describe, tune, write
+
+    ap = argparse.ArgumentParser(description=tune_main.__doc__)
+    ap.add_argument("config")
+    ap.add_argument("--out", default="results")
+    ap.add_argument("--n-boot", type=int, default=1000)
+    ap.add_argument("--rounds", type=int)
+    a = ap.parse_args(argv)
+    sw = Sweep.load(a.config)
+    cfg = tomllib.loads(Path(a.config).read_text())["tune"]
+    base = sw.base_params()
+    start = base.with_(**cfg.get("start", {}))
+    inputs, labels = sw.inputs(start), sw.label_set()
+    compare_with = {name: start.with_(**over) for name, over in cfg.get("compare", {}).items()}
+    out = tune(inputs, labels, start, rate_per_min=cfg["rate_per_min"],
+               scored_from=float(inputs.t0) + float(cfg.get("scored_from_s", 120.0)),
+               latency_max_ms=cfg.get("latency_max_ms"), names=cfg.get("params"), space=cfg.get("space"),
+               rounds=a.rounds or cfg.get("rounds", 3), min_gain=cfg.get("min_gain", 0.005), gates=cfg.get("gates", []),
+               compare_with=compare_with, block_s=cfg.get("block_s", 60.0), n_boot=a.n_boot,
+               pre_ms=sw.scoring.get("pre_ms", 20.0), post_ms=sw.scoring.get("post_ms", 0.0),
+               progress=lambda m: print("  ", m, flush=True))
+    folder = Path(a.out) / sw.name / "tune" / dt.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    write(out, folder)
+    print(f"\noptimum at {cfg['rate_per_min']} false-or-unreviewed triggers / min: {describe(out['best_params'], start)}")
+    print(f"  Onset Std Dev {out['best_params'].ripple_std:g}")
+    for r in out["compare"]:
+        print(f"  {r['name']:40s} recall {r['recall']:.3f} ({r['d_recall']:+.3f} [{r['d_recall_ci_lo']:+.3f}, "
+              f"{r['d_recall_ci_hi']:+.3f}]) precision {r['precision_reviewed']:.3f} latency {r['latency_ms']:.1f} ms")
+    print(f"written to {folder}")

@@ -53,11 +53,15 @@ class PluginParams:
     # noise channel
     noise_std: float = 2.0
     noise_mode: str = "Veto"
-    # movement (only the absolute accelerometer veto is simulated)
+    # movement. ACC m/s2: the absolute accelerometer veto. ACC / EMG: the original detector's gate,
+    # RMS of the movement signal against mean + mov_std SD from calibration, with hold times
     mov_detect: str = "OFF"
     acc_thresh: float = 1.2          # m/s^2
     acc_window: float = 500.0        # ms
     acc_scale: float = 1.0
+    mov_std: float = 5.0             # ACC / EMG: threshold in calibration SDs
+    min_time_st: float = 5000.0      # ACC / EMG: ms below threshold before detection resumes
+    min_time_mov: float = 10.0       # ACC / EMG: ms above threshold before detection is blocked
     # channels, by name; resolved against the recording by replay.data
     ripple_input: str | None = None
     noise_channel: str | None = None
@@ -107,6 +111,11 @@ class PluginParams:
     @property
     def acc_veto(self) -> bool:
         return self.mov_detect == "ACC m/s2"
+
+    @property
+    def legacy_movement(self) -> bool:
+        """The original ACC / EMG gate (calibrated SD threshold, hold times)."""
+        return self.mov_detect in ("ACC", "EMG")
 
     @classmethod
     def from_plugin(cls, values: dict[str, Any], **override: Any) -> "PluginParams":
