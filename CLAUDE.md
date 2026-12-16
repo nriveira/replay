@@ -38,10 +38,13 @@ src/replay/
                    model: MACs, latency parts, and whether it runs on the PC, needs an FPGA, or is offline only
   filterstudy.py   one-at-a-time filter changes, each across thresholds, read at a fixed false-trigger rate,
                    with paired block-bootstrap intervals
-  cli.py           replay-init / -backtest / -sweep / -gaps / -export / -rerun / -compare / -versus / -designs / -filters
+  catalog.py       every recording session of an animal and its pipeline stage, read from the drive; context metadata
+  dashboard.py     the session status page (local server, Save writes metadata/sessions.toml)
+  cli.py           replay-sessions / replay-init / -backtest / -sweep / -gaps / -export / -rerun / -compare / -versus / -designs / -filters
 tools/plugin_harness.cpp   drives the plugin's own C++ detection code for the parity test
 configs/           sweep files (one per session / question)
 labels/            hand-verified label exports (committed: they are the ground truth)
+metadata/          sessions.toml: what the animal was doing per session (sleep box, linear track, open field ...)
 data/              gitignored — never committed
 results/           gitignored — sweep outputs
 ```
@@ -50,6 +53,7 @@ results/           gitignored — sweep outputs
 
 ```
 uv sync
+uv run replay-sessions U1                       # status page of every session: stage + behavioural context
 uv run replay-init U1/20261210RecordWVideo/2026-12-10_17-27-41 --labels ../labels/20261210_swr_v1_labels.csv --out configs/u1_20261210_as_run.toml
 uv run pytest                                   # all tests; the parity test needs ../ripple-detector and g++
 RIPPLE_DETECTOR_DIR=/path/to/ripple-detector uv run pytest tests/test_plugin_parity.py

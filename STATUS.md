@@ -54,12 +54,18 @@ at 10 false-or-unreviewed / min recall goes 0.04 -> 0.24 with the plugin's veto,
 accelerometer-SD gate. Gates add no latency and under 25 operations per IMU sample. One session only.
 115 tests pass on synthetic data.
 
+`replay-sessions U1` (2026-12-16) serves a local page listing every recording session with its pipeline stage read
+from the drive (recorded, video, decision log, analyzed, review page, labeled, backtested) and an editable
+behavioural context (sleep box, linear track, open field) kept in `metadata/sessions.toml`. On U1 today: 12
+sessions; 6 analyzed, 1210 and the three 1215 sessions fully hand-labeled, 1216 labeling under way (72 of 289).
+
 ## Blockers
 
 None.
 
 ## Next
 
+- Confirm or correct the behavioural context of each U1 session in `replay-sessions` (three are inferred from notes, nine are blank) — due 2026-12-22
 - Score movement gates on the 2026-12-15 sessions (IMU recorded) before choosing one to build into the plugin — due 2027-01-08
 - First rerun through Open Ephys: `replay-export` the 2026-12-10 session, play it with File Reader -> Ripple Detector -> Record Node, then `replay-versus` plugin vs rerun vs simulation — due 2026-12-22
 - Extend the design grid below 3 SD and add shorter wavelets (2-3 cycles) and adaptive baselines; rank on precision at a recall floor with a latency ceiling — due 2026-12-29

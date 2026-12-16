@@ -382,3 +382,44 @@ def filters_main(argv: list[str] | None = None) -> None:
               f"latency {r['at_ref_rate_latency_ms']:.1f} ms @{r['at_ref_rate_onset_sd']:.2f} SD | best F1 {r['f1']:.3f} "
               f"({r['d_f1']:+.3f}) | filter delay {r['delay_filter_ms']:.1f} ms")
     print(f"written to {out}")
+
+
+def sessions_main(argv: list[str] | None = None) -> None:
+    """Every recording session of an animal, its pipeline stage (recorded, video, decision log, analyzed,
+    review page, labeled, backtested) read from the drive, and what the animal was doing (editable)."""
+    import webbrowser
+
+    from .dashboard import Dashboard
+
+    repo = Path(__file__).resolve().parents[2]
+    ap = argparse.ArgumentParser(description=sessions_main.__doc__)
+    ap.add_argument("animal", help="the animal's folder (e.g. U1); relative to the ephys-core data root unless absolute")
+    ap.add_argument("--meta", default=str(repo / "metadata" / "sessions.toml"), help="behavioural context file")
+    ap.add_argument("--analysis", help="analysis folder (default: <animal>/_analysis)")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--html", help="write a static page here instead of serving")
+    ap.add_argument("--json", action="store_true", help="print the scan as JSON and exit")
+    ap.add_argument("--no-browser", action="store_true")
+    a = ap.parse_args(argv)
+    root = Path(a.animal)
+    if not root.is_absolute() and not root.exists():
+        from ephys_core import paths
+        root = paths.data(a.animal)
+    dash = Dashboard(root, Path(a.meta), Path(a.analysis) if a.analysis else None,
+                     sorted((repo / "configs").glob("*.toml")), sorted((repo / "labels").glob("*_labels*.csv")))
+    if a.json:
+        print(json.dumps([s.to_dict() for s in dash.sessions()], indent=1))
+        return
+    if a.html:
+        Path(a.html).write_text(dash.page(live=False))
+        print(f"written to {a.html}")
+        return
+    srv = dash.serve(a.port)
+    url = f"http://127.0.0.1:{a.port}/"
+    print(f"{root.name} sessions at {url} (Ctrl-C to stop); context saved to {a.meta}")
+    if not a.no_browser:
+        webbrowser.open(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass

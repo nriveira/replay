@@ -1,0 +1,22 @@
+# What the animal was doing in each recording session; read by replay-sessions (replay.catalog).
+# Keys are "<animal>/<session folder>". context is one of: sleep box, linear track, open field, home cage, other.
+# confirmed = false marks a context inferred from notes, not yet checked by a person.
+# Edit here or in the replay-sessions page (Save writes this file).
+
+[sessions."U1/2026-12-10_17-27-41"]
+context = "open field"
+arena = "1 m x 1 m"
+notes = "inferred: _analysis/20261210/DATA_INVENTORY.md gives the arena as 1 m x 1 m"
+confirmed = false
+
+[sessions."U1/2026-12-15_12-53-09"]
+context = "open field"
+arena = "1 m x 1 m"
+notes = "inferred: _analysis/20261215/README.md"
+confirmed = false
+
+[sessions."U1/2026-12-15_13-15-45"]
+context = "sleep box"
+arena = "12 in tall-walled box"
+notes = "inferred: README says small tall-walled box, 12 in (30.5 cm)"
+confirmed = false
