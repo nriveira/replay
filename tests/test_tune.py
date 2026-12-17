@@ -68,3 +68,15 @@ def test_a_method_is_judged_with_its_own_settings_tuned(synth):
     specs = tuned(["detect_method", "smooth_ms"], {"detect_method": ["RMS", "Hilbert"], "smooth_ms": [1.0, 4.0]})
     _, trace = search(ev, start, specs, rounds=1)
     assert any(r["param"] == "detect_method=Hilbert: smooth_ms" for r in trace)
+
+
+def test_best_toml_round_trips(tmp_path, synth):
+    import tomllib
+    from replay.tune import write
+    inputs, labels = synth
+    start = PluginParams(detect_method="RMS", rms_samples=8, filter="Band+Notch", notch_hz=(), block_size=64, time_thresh=2)
+    out = tune(inputs, labels, start, rate_per_min=4.0, scored_from=25.0, names=["time_thresh"],
+               space={"time_thresh": [2.0]}, block_s=10, n_boot=20)
+    write(out, tmp_path)
+    back = PluginParams.from_plugin(tomllib.loads((tmp_path / "best.toml").read_text())["base"])
+    assert back == out["best_params"]
