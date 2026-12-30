@@ -218,11 +218,28 @@ def _decision_log(sess: Path, root: Path) -> Stage:
     return Stage("done", f"{len(logs)} log{'s' * (len(logs) > 1)} · ~{n:,} rows", {"log": _rel(logs[-1], root)})
 
 
-def analysis_key(ana: Path, day: str, hhmm: str, n_sessions_that_day: int) -> str:
-    for k in (f"{day}_{hhmm}", day if n_sessions_that_day == 1 else None):
-        if k and (ana / k).is_dir() and (ana / k / "swr").is_dir():
-            return k
-    return f"{day}_{hhmm}" if (ana / f"{day}_{hhmm}").is_dir() else ""
+def _day_folder_owner(folder: Path, sessions: list[str]) -> str | None:
+    """Which of a day's sessions a ``_analysis/YYYYMMDD`` folder belongs to: the one its notes name (README,
+    inventory, summaries), else the first of the day (the folder was made when it was the only one)."""
+    for f in ("README.md", "DATA_INVENTORY.md", "swr/summary.json", "imu_orientation/summary.json"):
+        try:
+            txt = (folder / f).read_text(errors="ignore")
+        except OSError:
+            continue
+        named = [s for s in sessions if s in txt]
+        if len(named) == 1:
+            return named[0]
+    return sorted(sessions)[0] if sessions else None
+
+
+def analysis_key(ana: Path, day: str, hhmm: str, day_sessions: list[str], session: str) -> str:
+    """``YYYYMMDD_HHMM`` when that folder exists; else ``YYYYMMDD`` when it is this session's (the only one that
+    day, or the one the folder's notes name: a day folder from before later recordings that day)."""
+    if (ana / f"{day}_{hhmm}").is_dir():
+        return f"{day}_{hhmm}"
+    if (ana / day).is_dir() and (len(day_sessions) == 1 or _day_folder_owner(ana / day, day_sessions) == session):
+        return day
+    return ""
 
 
 def _analyzed(d: Path | None, root: Path) -> Stage:
@@ -279,9 +296,9 @@ def _backtested(ana: Path, day: str, hhmm: str, akey: str, folder: str, repo_con
     hits: list[str] = []
     res = ana / day / "replay" / "results"
     if res.is_dir():
-        multi = akey.endswith(f"_{hhmm}")
+        owns_day = akey == day          # the day folder is this session's: its replay results are too
         for p in res.iterdir():
-            if _visible(p) and (not multi or hhmm in p.name):
+            if _visible(p) and (owns_day or hhmm in p.name):
                 hits.append(p.name)
     cfgs = [c.name for c in repo_configs if folder.split("/")[-1] in c.read_text(errors="ignore")]
     if not hits and not cfgs:
@@ -309,7 +326,8 @@ def scan(animal_dir: Path, meta: dict[str, dict[str, Any]] | None = None, analys
     for sess in sessions:
         y, mo, d, hh, mm, ss = SESSION_RE.match(sess.name).groups()
         day, hhmm = f"{y}{mo}{d}", f"{hh}{mm}"
-        akey = analysis_key(ana, day, hhmm, per_day[sess.name[:10]])
+        day_sessions = [p.name for p in sessions if p.name[:10] == sess.name[:10]]
+        akey = analysis_key(ana, day, hhmm, day_sessions, sess.name)
         adir = ana / akey if akey else None
         extra = [p for p in (repo_labels or []) if p.name.startswith(day)
                  and (per_day[sess.name[:10]] == 1 or hhmm in p.name)]

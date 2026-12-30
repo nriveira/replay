@@ -1,6 +1,6 @@
 # STATUS — replay
 
-Updated: 2026-12-16
+Updated: 2026-12-30
 
 ## State
 
@@ -71,6 +71,10 @@ behavioural context (sleep box, linear track, open field) kept in `metadata/sess
 sessions; 6 analyzed, 1210 and the three 1215 sessions fully hand-labeled, 1216 labeling under way (72 of 289). Each session also shows the plugin as it ran against the other detectors
 on the hand labels (offline swr_laminar, NSS, EKL, causal variants, replay simulations and sweeps, proxy-scored
 runs flagged) with a link to view the individual ripples.
+Snapshot 2026-12-30 (`project-files replay/u1_sessions_2026-12-30.html`): 19 sessions; 12 analyzed with review pages,
+hand labels complete on 1210 and the three 1215 sessions, 1216 10:08 288 of 289, 1202 started (2 of 80); 1216 11:51 /
+12:10, 1218, 1221 and 1223 recorded only. A day folder `_analysis/YYYYMMDD` now stays with the recording it was made
+for when more recordings follow that day (1216 had lost its analyses and labels on the page).
 
 ## Blockers
 
@@ -79,7 +83,7 @@ None.
 ## Next
 
 - Check the 1210 optimums on the 1215 / 1216 hand labels (`replay-tune` with `[tune] params = []` scores a fixed configuration) before changing the plugin's settings — due 2026-12-29
-- Confirm or correct the behavioural context of each U1 session in `replay-sessions` (three are inferred from notes, nine are blank) — due 2026-12-22
+- Confirm or correct the behavioural context of each U1 session in `replay-sessions` (three are inferred from notes, sixteen are blank) — due 2027-01-08
 - Score movement gates on the 2026-12-15 sessions (IMU recorded) before choosing one to build into the plugin — due 2027-01-08
 - First rerun through Open Ephys: `replay-export` the 2026-12-10 session, play it with File Reader -> Ripple Detector -> Record Node, then `replay-versus` plugin vs rerun vs simulation — due 2026-12-22
 - Extend the design grid below 3 SD and add shorter wavelets (2-3 cycles) and adaptive baselines; rank on precision at a recall floor with a latency ceiling — due 2026-12-29
