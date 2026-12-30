@@ -204,3 +204,21 @@ def test_performance(tmp_path):
     assert "plugin as run: P <b>0.13</b> · R <b>0.71</b>" in page
     assert '/files/_analysis/20261210/swr/review/browse.html' in page and "view ripples" in page
     assert "not scored yet" in page
+
+
+def test_day_folder_owner(tmp_path):
+    """A day folder made when the day had one recording keeps belonging to it after more recordings that day."""
+    root = tmp_path / "U9"
+    for name in ("2026-12-16_10-08-33", "2026-12-16_11-51-00", "2026-12-16_12-10-00"):
+        _session(root, "20261216", name, 1)
+    day = root / "_analysis" / "20261216"
+    (day / "swr").mkdir(parents=True)
+    (day / "swr" / "candidates.csv").write_text("t\n1\n")
+    (day / "README.md").write_text("Recording 2026-12-16_10-08-33, 9.5 min")
+    (day / "replay" / "results" / "u9_20261216_tune").mkdir(parents=True)
+    s = {x.folder.split("/")[-1]: x for x in scan(root)}
+    assert s["2026-12-16_10-08-33"].analysis_key == "20261216"
+    assert s["2026-12-16_10-08-33"].stages["backtested"].state == "done"
+    for later in ("2026-12-16_11-51-00", "2026-12-16_12-10-00"):
+        assert s[later].analysis_key == "" and s[later].stage == "recorded"
+        assert s[later].stages["backtested"].state == "missing"
